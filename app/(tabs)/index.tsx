@@ -1,98 +1,321 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { ChatRow } from '@/components/chat/chat-row';
+import { AuthColors } from '@/constants/auth';
+import { ChatUi } from '@/constants/chat-ui';
+import { CHATS, messagePreview, type ChatItem } from '@/constants/chats';
+import { useAuth } from '@/context/auth-context';
+import { useCallLog } from '@/context/call-log-context';
+import { useChatCounts } from '@/context/chat-counts-context';
+import { useChatModeration } from '@/context/chat-moderation-context';
+import { useContactEdit } from '@/context/contact-edit-context';
+import { useStatus } from '@/context/status-context';
+import { useConversations } from '@/hooks/use-conversations';
+import { callToMessage } from '@/lib/call-format';
+import { markAllConversationsRead } from '@/lib/live-chat';
+import { chatThreadParams, openChatThread } from '@/lib/open-account';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { Ionicons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+] as const;
 
-export default function HomeScreen() {
+type Filter = (typeof FILTERS)[number]['id'];
+
+export default function ChatsScreen() {
+  const { user } = useAuth();
+  const { liveCallForChat } = useCallLog();
+  const { isDeleted, isUserBlocked, isMessageBlocked } = useChatModeration();
+  const { displayName } = useContactEdit();
+  const { unreadFor, markAllRead, hydrateUnread } = useChatCounts();
+  const { items: liveChats, loading, reload } = useConversations(Boolean(user));
+  const { openCreate } = useStatus();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+
+  const source = isSupabaseConfigured ? liveChats : CHATS;
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || loading) return;
+    hydrateUnread(
+      Object.fromEntries(liveChats.filter((chat) => (chat.unread ?? 0) > 0).map((chat) => [chat.id, chat.unread ?? 0])),
+    );
+  }, [hydrateUnread, liveChats, loading]);
+
+  const visibleUnread = useMemo(
+    () =>
+      source.reduce((sum, chat) => {
+        if (
+          isDeleted(chat.id) ||
+          isUserBlocked(chat.id, chat.peerUserId) ||
+          isMessageBlocked(chat.id, chat.peerUserId)
+        ) {
+          return sum;
+        }
+        return sum + unreadFor(chat.id);
+      }, 0),
+    [isDeleted, isMessageBlocked, isUserBlocked, source, unreadFor],
+  );
+
+  const chats = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return source.filter((chat) => {
+      if (chat.isGroup || isDeleted(chat.id)) return false;
+      const unread = unreadFor(chat.id);
+      if (
+        filter === 'unread' &&
+        (unread <= 0 ||
+          isUserBlocked(chat.id, chat.peerUserId) ||
+          isMessageBlocked(chat.id, chat.peerUserId))
+      ) {
+        return false;
+      }
+      const live = liveCallForChat(chat.id);
+      const preview = live ? messagePreview(callToMessage(live)) : chat.preview;
+      const shownName = displayName(chat.name, chat.id, chat.peerUserId);
+      if (!q) return true;
+      return (
+        shownName.toLowerCase().includes(q) ||
+        chat.name.toLowerCase().includes(q) ||
+        preview.toLowerCase().includes(q) ||
+        chat.preview.toLowerCase().includes(q)
+      );
+    }).map((chat) => {
+      const live = liveCallForChat(chat.id);
+      const blockedUser = isUserBlocked(chat.id, chat.peerUserId);
+      const blockedMessages = isMessageBlocked(chat.id, chat.peerUserId);
+      if (live) {
+        return {
+          ...chat,
+          preview: messagePreview(callToMessage(live)),
+          time: live.time,
+          lastFromMe: live.type === 'outgoing',
+          hasPhoto: false,
+        };
+      }
+      if (blockedUser) return { ...chat, preview: 'You blocked this account', unread: undefined };
+      if (blockedMessages) return { ...chat, preview: 'Messages blocked', unread: undefined };
+      const unread = unreadFor(chat.id);
+      return { ...chat, unread: unread > 0 ? unread : undefined };
+    });
+  }, [filter, isDeleted, isMessageBlocked, isUserBlocked, liveCallForChat, displayName, query, source, unreadFor]);
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <StatusBar style="dark" />
+      <FlatList
+        data={chats}
+        keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        updateCellsBatchingPeriod={50}
+        removeClippedSubviews
+        ListHeaderComponent={
+          <View>
+            <View style={styles.header}>
+              <Text style={styles.pageTitle}>Chats</Text>
+              <View style={styles.actions}>
+                <Pressable
+                  hitSlop={8}
+                  style={styles.iconBtn}
+                  onPress={openCreate}
+                  accessibilityLabel="Camera">
+                  <Ionicons name="camera-outline" size={24} color={AuthColors.lightText} />
+                </Pressable>
+                <Pressable
+                  hitSlop={8}
+                  style={styles.iconBtn}
+                  onPress={() => {
+                    if (visibleUnread > 0) {
+                      markAllRead();
+                      void markAllConversationsRead();
+                    }
+                  }}
+                  accessibilityLabel="More">
+                  <Ionicons name="ellipsis-vertical" size={20} color={AuthColors.lightText} />
+                </Pressable>
+              </View>
+            </View>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+            <View style={styles.search}>
+              <Ionicons name="search" size={18} color={AuthColors.lightMuted} />
+              <TextInput
+                placeholder="Search"
+                placeholderTextColor={AuthColors.lightMuted}
+                value={query}
+                onChangeText={setQuery}
+                style={styles.searchInput}
+              />
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabs}>
+              {FILTERS.map((item) => {
+                const active = filter === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => setFilter(item.id)}
+                    style={[styles.chip, active && styles.chipOn]}>
+                    <Text style={[styles.chipText, active && styles.chipTextOn]}>
+                      {item.id === 'unread' && visibleUnread > 0
+                        ? `Unread ${visibleUnread}`
+                        : item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        }
+        renderItem={({ item }: { item: ChatItem }) => (
+          <ChatRow
+            chat={item}
+            onPress={() =>
+              openChatThread({
+                conversationId: item.id,
+                peerUserId: item.peerUserId ?? item.id,
+                chat: item,
+                pending: false,
+              })
+            }
+          />
+        )}
+        ListEmptyComponent={
+          loading ? null : (
+            <Text style={styles.empty}>
+              {isSupabaseConfigured
+                ? 'No conversations yet. Message someone from their profile.'
+                : 'No chats match that search.'}
+            </Text>
+          )
+        }
+        contentContainerStyle={styles.list}
+      />
+      <Pressable
+        style={styles.fab}
+        onPress={() => router.push('/(tabs)/explore')}
+        accessibilityLabel="New chat">
+        <Ionicons name="chatbubble" size={22} color={AuthColors.white} />
+      </Pressable>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  safe: {
+    flex: 1,
+    backgroundColor: AuthColors.white,
+  },
+  list: {
+    paddingBottom: 88,
+  },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 8,
   },
-  stepContainer: {
-    gap: 8,
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  search: {
+    marginHorizontal: 16,
+    marginTop: 4,
     marginBottom: 8,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: AuthColors.lightFill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    gap: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+    color: AuthColors.lightText,
+    paddingVertical: 0,
+  },
+  pageTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: AuthColors.lightText,
+  },
+  tabs: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 8,
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: AuthColors.lightFill,
+  },
+  chipOn: {
+    backgroundColor: AuthColors.primarySoft,
+  },
+  chipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: AuthColors.lightMuted,
+  },
+  chipTextOn: {
+    color: AuthColors.primary,
+  },
+  empty: {
+    textAlign: 'center',
+    color: AuthColors.lightMuted,
+    marginTop: 24,
+  },
+  fab: {
     position: 'absolute',
+    right: 18,
+    bottom: 18,
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: ChatUi.send,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: AuthColors.primary,
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
 });

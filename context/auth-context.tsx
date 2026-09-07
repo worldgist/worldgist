@@ -1,0 +1,94 @@
+import { useAppSettings } from '@/context/app-settings-context';
+import { useProfile } from '@/context/profile-context';
+import { fetchProfileCard } from '@/lib/profile-api';
+import { supabase } from '@/lib/supabase';
+import type { Session, User } from '@supabase/supabase-js';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+
+type AuthValue = {
+  session: Session | null;
+  user: User | null;
+  ready: boolean;
+  signOut: () => Promise<void>;
+};
+
+const AuthContext = createContext<AuthValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { updateProfile, applyRemoteProfile } = useProfile();
+  const { patchSettings } = useAppSettings();
+  const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
+  const hydrateGen = useRef(0);
+
+  const applyUser = useCallback(
+    (user: User | null) => {
+      const token = ++hydrateGen.current;
+      if (!user) return;
+      const meta = user.user_metadata ?? {};
+      const name = String(meta.full_name ?? '').trim();
+      const username = String(meta.username ?? '').trim();
+      const phone = String(meta.phone ?? '').trim();
+      if (name || username) {
+        updateProfile({
+          ...(name ? { name } : {}),
+          ...(username ? { handle: username } : {}),
+        });
+      }
+      patchSettings({
+        email: user.email ?? '',
+        ...(phone ? { phone } : {}),
+      });
+      void fetchProfileCard().then((account) => {
+        if (token !== hydrateGen.current || !account) return;
+        applyRemoteProfile(account);
+      });
+    },
+    [applyRemoteProfile, patchSettings, updateProfile],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!alive) return;
+      setSession(data.session);
+      applyUser(data.session?.user ?? null);
+      setReady(true);
+    });
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next);
+      applyUser(next?.user ?? null);
+    });
+    return () => {
+      alive = false;
+      data.subscription.unsubscribe();
+    };
+  }, [applyUser]);
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+  }, []);
+
+  const value = useMemo(
+    () => ({ session, user: session?.user ?? null, ready, signOut }),
+    [ready, session, signOut],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error('useAuth must be used within AuthProvider');
+  return value;
+}

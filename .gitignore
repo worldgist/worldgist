@@ -31,7 +31,14 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# Firebase / FCM (upload via EAS credentials / secrets — do not commit)
+google-services.json
+GoogleService-Info.plist
+firebase-service-account.json
+*-firebase-adminsdk-*.json
 
 # typescript
 *.tsbuildinfo
@@ -41,3 +48,8 @@ app-example
 # generated native folders
 /ios
 /android
+
+# local APK / build artifacts
+builds/
+*.apk
+*.aab
