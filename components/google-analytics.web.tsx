@@ -2,7 +2,7 @@ import { usePathname } from 'expo-router';
 import { useEffect } from 'react';
 
 /** GA4 web stream — measurement IDs are public client identifiers. */
-const MEASUREMENT_ID = (process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID || 'G-1CL3XSELZ5').trim();
+const MEASUREMENT_ID = (process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID || 'G-2ED1GVZ9WR').trim();
 
 declare global {
   interface Window {
