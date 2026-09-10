@@ -7,6 +7,7 @@ import { useAppSettings } from '@/context/app-settings-context';
 import { useAuth } from '@/context/auth-context';
 import { verifyAccountPassword } from '@/lib/account-api';
 import { toSafeUserMessage } from '@/lib/errors';
+import { logoutNow } from '@/lib/logout';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -118,7 +119,7 @@ export default function DeactivateAccountScreen() {
         buttonLabel="Back to Login"
         onContinue={() => {
           setDone(false);
-          void signOut().finally(() => router.replace('/auth/login'));
+          void logoutNow(signOut);
         }}
       />
     </SafeAreaView>

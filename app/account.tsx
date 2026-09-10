@@ -12,6 +12,7 @@ import { useAuth } from '@/context/auth-context';
 import { useProfile } from '@/context/profile-context';
 import { updateAccountEmail, updateAccountPhone } from '@/lib/account-api';
 import { toSafeUserMessage } from '@/lib/errors';
+import { confirmLogout } from '@/lib/logout';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -108,12 +109,7 @@ export default function AccountScreen() {
         <SettingsRow
           icon="log-out-outline"
           title="Log out"
-          onPress={() =>
-            Alert.alert('Log out?', 'You will need to sign in again to use Worldgist.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Log Out', style: 'destructive', onPress: () => void signOut().then(() => router.replace('/auth/login')) },
-            ])
-          }
+          onPress={() => confirmLogout(signOut)}
         />
         <SettingsRow
           icon="trash-outline"

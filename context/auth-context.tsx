@@ -75,8 +75,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyUser]);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setSession(null);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    } catch {
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // Ensure the UI still leaves the session even if both calls fail.
+      }
+    } finally {
+      setSession(null);
+    }
   }, []);
 
   const value = useMemo(

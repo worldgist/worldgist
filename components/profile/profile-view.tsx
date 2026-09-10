@@ -31,6 +31,7 @@ import { findConversationForPeer } from '@/lib/conversation-index';
 import { toSafeUserMessage } from '@/lib/errors';
 import { getFriendshipStatus, type FriendshipStatus } from '@/lib/friends-api';
 import { lastSeenLine, fetchLastSeenAt } from '@/lib/last-seen';
+import { confirmLogout } from '@/lib/logout';
 import { openChatThread } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
 import { websiteHref, websiteLabel } from '@/lib/profile-format';
@@ -795,14 +796,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                 style={styles.sheetRow}
                 onPress={() => {
                   setMoreOpen(false);
-                  Alert.alert('Log out?', 'You will need to sign in again to use Worldgist.', [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Log out',
-                      style: 'destructive',
-                      onPress: () => void signOut().then(() => router.replace('/auth/login')),
-                    },
-                  ]);
+                  confirmLogout(signOut);
                 }}>
                 <Text style={styles.sheetDanger}>Log out</Text>
               </Pressable>
