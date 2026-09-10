@@ -6,7 +6,8 @@ import { useChatModeration } from '@/context/chat-moderation-context';
 import { getProfileSnapshot, routeParamId } from '@/lib/open-account';
 import { fetchProfileCard } from '@/lib/profile-api';
 import { isSupabaseConfigured } from '@/lib/supabase';
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -71,7 +72,12 @@ export default function UserProfileScreen() {
 
   if (!account) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <View style={styles.missingHeader}>
+          <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={12} accessibilityLabel="Back">
+            <Ionicons name="arrow-back" size={22} color={AuthColors.lightText} />
+          </Pressable>
+        </View>
         {loading ? (
           <ActivityIndicator color={AuthColors.primary} style={styles.missing} />
         ) : blockedProfile ? (
@@ -107,6 +113,17 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: '#F0F2F5',
+  },
+  missingHeader: {
+    paddingHorizontal: 8,
+    paddingBottom: 4,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   missing: {
     padding: 24,

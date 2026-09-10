@@ -2,8 +2,12 @@ import { AuthColors } from '@/constants/auth';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, Modal, Platform, Pressable, StatusBar as RNStatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 
 export type ProfilePhotoKind = 'avatar' | 'cover';
 
@@ -16,6 +20,74 @@ type ProfilePhotoEditorProps = {
   onSave: () => void;
 };
 
+function fallbackTopInset() {
+  if (Platform.OS === 'android') return RNStatusBar.currentHeight ?? 24;
+  return initialWindowMetrics?.insets.top ?? 47;
+}
+
+function EditorBody({
+  kind,
+  uri,
+  saving,
+  onCancel,
+  onSave,
+}: Omit<ProfilePhotoEditorProps, 'visible'>) {
+  const insets = useSafeAreaInsets();
+  const isCover = kind === 'cover';
+  const title = isCover ? 'Edit cover photo' : 'Edit profile picture';
+  const topPad = Math.max(insets.top, fallbackTopInset());
+
+  return (
+    <View style={[styles.root, { paddingTop: topPad }]}>
+      <StatusBar style="light" />
+      <View style={styles.header}>
+        <Pressable onPress={onCancel} style={styles.headerBtn} disabled={saving} hitSlop={12}>
+          <Ionicons name="close" size={24} color={AuthColors.white} />
+        </Pressable>
+        <Text style={styles.title}>{title}</Text>
+        <Pressable
+          onPress={onSave}
+          style={[styles.saveBtn, saving && styles.saveOff]}
+          disabled={saving}
+          hitSlop={12}>
+          {saving ? (
+            <ActivityIndicator color={AuthColors.white} size="small" />
+          ) : (
+            <Text style={styles.saveText}>Save</Text>
+          )}
+        </Pressable>
+      </View>
+
+      <View style={styles.stage}>
+        {isCover ? (
+          <View style={styles.coverFrame}>
+            <Image source={{ uri }} style={styles.coverImage} contentFit="cover" />
+            <Text style={styles.hint}>Drag to reposition · Pinch to zoom</Text>
+          </View>
+        ) : (
+          <View style={styles.avatarStage}>
+            <View style={styles.avatarRing}>
+              <Image source={{ uri }} style={styles.avatarImage} contentFit="cover" />
+            </View>
+            <Text style={styles.hint}>Make sure your face is centered</Text>
+          </View>
+        )}
+      </View>
+
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={styles.tip}>
+          <Ionicons name="information-circle" size={18} color="#B0B3B8" />
+          <Text style={styles.tipText}>
+            {isCover
+              ? 'Your cover photo is public and shows at the top of your profile.'
+              : 'Your profile picture is public and helps people recognize you.'}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /** Facebook-style preview before saving a new profile or cover photo. */
 export function ProfilePhotoEditor({
   visible,
@@ -25,61 +97,13 @@ export function ProfilePhotoEditor({
   onCancel,
   onSave,
 }: ProfilePhotoEditorProps) {
-  const insets = useSafeAreaInsets();
   if (!visible || !uri) return null;
 
-  const isCover = kind === 'cover';
-  const title = isCover ? 'Edit cover photo' : 'Edit profile picture';
-
   return (
-    <Modal visible animationType="slide" onRequestClose={onCancel}>
-      <View style={[styles.root, { paddingTop: insets.top }]}>
-        <StatusBar style="light" />
-        <View style={styles.header}>
-          <Pressable onPress={onCancel} style={styles.headerBtn} disabled={saving} hitSlop={8}>
-            <Ionicons name="close" size={24} color={AuthColors.white} />
-          </Pressable>
-          <Text style={styles.title}>{title}</Text>
-          <Pressable
-            onPress={onSave}
-            style={[styles.saveBtn, saving && styles.saveOff]}
-            disabled={saving}
-            hitSlop={8}>
-            {saving ? (
-              <ActivityIndicator color={AuthColors.white} size="small" />
-            ) : (
-              <Text style={styles.saveText}>Save</Text>
-            )}
-          </Pressable>
-        </View>
-
-        <View style={styles.stage}>
-          {isCover ? (
-            <View style={styles.coverFrame}>
-              <Image source={{ uri }} style={styles.coverImage} contentFit="cover" />
-              <Text style={styles.hint}>Drag to reposition · Pinch to zoom</Text>
-            </View>
-          ) : (
-            <View style={styles.avatarStage}>
-              <View style={styles.avatarRing}>
-                <Image source={{ uri }} style={styles.avatarImage} contentFit="cover" />
-              </View>
-              <Text style={styles.hint}>Make sure your face is centered</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.tip}>
-            <Ionicons name="information-circle" size={18} color="#B0B3B8" />
-            <Text style={styles.tipText}>
-              {isCover
-                ? 'Your cover photo is public and shows at the top of your profile.'
-                : 'Your profile picture is public and helps people recognize you.'}
-            </Text>
-          </View>
-        </View>
-      </View>
+    <Modal visible animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics ?? undefined}>
+        <EditorBody kind={kind} uri={uri} saving={saving} onCancel={onCancel} onSave={onSave} />
+      </SafeAreaProvider>
     </Modal>
   );
 }

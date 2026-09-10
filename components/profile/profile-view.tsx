@@ -459,19 +459,19 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
             <View style={[styles.coverScrim, { height: insets.top + 56 }]} />
           </Pressable>
 
-          <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
+          <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 12) + 4 }]}>
             {showBack ? (
-              <Pressable onPress={() => router.back()} style={styles.topBtn} hitSlop={8}>
+              <Pressable onPress={() => router.back()} style={styles.topBtn} hitSlop={12}>
                 <Ionicons name="arrow-back" size={22} color={AuthColors.white} />
               </Pressable>
             ) : (
               <View style={styles.topBtn} />
             )}
             <View style={styles.topActions}>
-              <Pressable onPress={() => void shareProfile()} style={styles.topBtn} hitSlop={8}>
+              <Pressable onPress={() => void shareProfile()} style={styles.topBtn} hitSlop={12}>
                 <Ionicons name="share-social-outline" size={20} color={AuthColors.white} />
               </Pressable>
-              <Pressable onPress={() => setMoreOpen(true)} style={styles.topBtn} hitSlop={8}>
+              <Pressable onPress={() => setMoreOpen(true)} style={styles.topBtn} hitSlop={12}>
                 <Ionicons name="ellipsis-horizontal" size={22} color={AuthColors.white} />
               </Pressable>
             </View>
@@ -873,6 +873,8 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
+    zIndex: 20,
+    elevation: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
