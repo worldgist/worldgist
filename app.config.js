@@ -135,6 +135,8 @@ const expo = {
       projectId: '7667d1ed-b4ee-41bf-a1bf-ee364104d925',
     },
     router: {},
+    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || '',
+    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '',
   },
   owner: 'versawealthearn',
 };

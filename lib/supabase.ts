@@ -29,7 +29,8 @@ export const supabase = createClient(url || 'https://placeholder.supabase.co', a
     storage: AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false,
+    // Web OAuth / magic-link redirects put tokens in the URL hash/query.
+    detectSessionInUrl: Platform.OS === 'web',
   },
   realtime: {
     params: {
