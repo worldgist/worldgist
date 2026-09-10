@@ -9,6 +9,7 @@ import { StatusLayer } from '@/components/chat/status-layer';
 import { CommentsSheet } from '@/components/feed/comments-sheet';
 import { ShareSheet } from '@/components/feed/share-sheet';
 import { InAppBannerHost } from '@/components/notifications/in-app-banner-host';
+import { GoogleAnalytics } from '@/components/google-analytics';
 import { VercelAnalytics } from '@/components/vercel-analytics';
 import { CallLogProvider } from '@/context/call-log-context';
 import { StatusProvider } from '@/context/status-context';
@@ -87,6 +88,7 @@ export default function RootLayout() {
         </Stack>
         <StatusBar style="auto" />
         <VercelAnalytics />
+        <GoogleAnalytics />
         </ThemeProvider>
         <InAppBannerHost />
         <CommentsSheet />
