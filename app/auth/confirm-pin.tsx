@@ -89,7 +89,7 @@ export default function ConfirmPinScreen() {
         buttonLabel="Done"
         onContinue={() => {
           setCreated(false);
-          router.replace('/');
+          router.replace('/(tabs)/home');
         }}
       />
     </SafeAreaView>

@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 
+import { AuthGate } from '@/components/auth/auth-gate';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { StatusLayer } from '@/components/chat/status-layer';
 import { CommentsSheet } from '@/components/feed/comments-sheet';
@@ -52,6 +53,7 @@ export default function RootLayout() {
         <ChatCountsProvider>
         <AppSettingsProvider>
         <AuthProvider>
+        <AuthGate>
         <RealtimeProvider>
         <IncomingCallProvider>
         <NotificationsProvider>
@@ -100,6 +102,7 @@ export default function RootLayout() {
         </NotificationsProvider>
         </IncomingCallProvider>
         </RealtimeProvider>
+        </AuthGate>
         </AuthProvider>
         </AppSettingsProvider>
         </ChatCountsProvider>

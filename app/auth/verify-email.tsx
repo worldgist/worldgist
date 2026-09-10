@@ -135,7 +135,7 @@ export default function VerifyEmailScreen() {
                   return;
                 }
                 if (fromLogin) {
-                  router.replace('/');
+                  router.replace('/(tabs)/home');
                   return;
                 }
                 setVerified(true);
@@ -159,7 +159,7 @@ export default function VerifyEmailScreen() {
         buttonLabel="Continue"
         onContinue={() => {
           setVerified(false);
-          router.push(fromLogin ? '/' : '/auth/setup-pin');
+          router.push(fromLogin ? '/(tabs)/home' : '/auth/setup-pin');
         }}
       />
     </SafeAreaView>

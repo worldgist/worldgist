@@ -69,7 +69,7 @@ export default function LoginScreen() {
       setReactivateOpen(true);
       return;
     }
-    router.replace('/');
+    router.replace('/(tabs)/home');
   }
 
   return (
@@ -176,7 +176,7 @@ export default function LoginScreen() {
         buttonLabel="Continue"
         onContinue={() => {
           setWelcomeBack(false);
-          router.replace('/');
+          router.replace('/(tabs)/home');
         }}
       />
     </SafeAreaView>
