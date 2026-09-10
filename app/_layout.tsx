@@ -10,6 +10,7 @@ import { CommentsSheet } from '@/components/feed/comments-sheet';
 import { ShareSheet } from '@/components/feed/share-sheet';
 import { InAppBannerHost } from '@/components/notifications/in-app-banner-host';
 import { GoogleAnalytics } from '@/components/google-analytics';
+import { SiteHead } from '@/components/site-head';
 import { VercelAnalytics } from '@/components/vercel-analytics';
 import { CallLogProvider } from '@/context/call-log-context';
 import { StatusProvider } from '@/context/status-context';
@@ -87,6 +88,7 @@ export default function RootLayout() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
         </Stack>
         <StatusBar style="auto" />
+        <SiteHead />
         <VercelAnalytics />
         <GoogleAnalytics />
         </ThemeProvider>

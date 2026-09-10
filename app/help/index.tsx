@@ -2,6 +2,7 @@ import { AuthButton } from '@/components/auth/auth-button';
 import { AuthInput } from '@/components/auth/auth-input';
 import { SuccessModal } from '@/components/auth/success-modal';
 import { SettingsGroup, SettingsPage, SettingsRow } from '@/components/settings/settings-ui';
+import { SiteHead } from '@/components/site-head';
 import { AuthColors } from '@/constants/auth';
 import {
   HELP_FAQS,
@@ -72,6 +73,11 @@ export default function HelpScreen() {
 
   return (
     <SettingsPage title="Help" subtitle="Guides, contact, and the policies that keep Worldgist safe.">
+      <SiteHead
+        title="Help Center"
+        description="Worldgist help center — guides, FAQs, and support for chat, stories, friends, and account settings."
+        path="/help"
+      />
       <View style={styles.searchWrap}>
         <AuthInput
           icon="search-outline"

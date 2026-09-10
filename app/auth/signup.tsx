@@ -5,6 +5,7 @@ import { CountrySelect } from '@/components/auth/country-select';
 import { GoogleAuth } from '@/components/auth/google-auth';
 import { OrbitHero } from '@/components/auth/orbit-hero';
 import { PhoneInput } from '@/components/auth/phone-input';
+import { SiteHead } from '@/components/site-head';
 import { AuthColors } from '@/constants/auth';
 import { DEFAULT_COUNTRY, formatInternational, isValidPhone } from '@/constants/country-codes';
 import { useAppSettings } from '@/context/app-settings-context';
@@ -199,6 +200,11 @@ export default function SignupScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <SiteHead
+        title="Sign up"
+        description="Create your Worldgist account to join the conversation, share your story, and find your community."
+        path="/auth/signup"
+      />
       <StatusBar style="dark" />
       <Cityscape />
       <KeyboardAvoidingView

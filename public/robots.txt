@@ -1,0 +1,22 @@
+User-agent: *
+Allow: /
+Allow: /auth
+Allow: /auth/signup
+Allow: /help
+Disallow: /chat
+Disallow: /contact
+Disallow: /contacts
+Disallow: /calls
+Disallow: /call
+Disallow: /settings
+Disallow: /setting
+Disallow: /account
+Disallow: /change-password
+Disallow: /download-data
+Disallow: /deactivate-account
+Disallow: /privacy
+Disallow: /notifications
+Disallow: /create-post
+Disallow: /edit-profile
+
+Sitemap: https://www.worldgist.app/sitemap.xml

@@ -57,9 +57,11 @@ const expo = {
     favicon: './assets/images/favicon.png',
     name: 'Worldgist',
     shortName: 'Worldgist',
-    description: 'Connect Share Belong',
+    description:
+      'Worldgist is a social network for chat, stories, friends, and video calls. Connect with people, share updates, and belong to communities that matter.',
     themeColor: '#7B4DFF',
     backgroundColor: '#ffffff',
+    lang: 'en',
   },
   plugins: [
     'expo-router',

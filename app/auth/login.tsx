@@ -4,6 +4,7 @@ import { BrandLogo } from '@/components/brand-logo';
 import { GoogleAuth } from '@/components/auth/google-auth';
 import { OrbitHero } from '@/components/auth/orbit-hero';
 import { SuccessModal } from '@/components/auth/success-modal';
+import { SiteHead } from '@/components/site-head';
 import { AuthColors } from '@/constants/auth';
 import { useAppSettings } from '@/context/app-settings-context';
 import {
@@ -73,6 +74,11 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <SiteHead
+        title="Log in"
+        description="Log in to Worldgist to chat, share stories, and connect with friends."
+        path="/auth/login"
+      />
       <StatusBar style="dark" />
       <KeyboardAvoidingView
         style={styles.flex}
