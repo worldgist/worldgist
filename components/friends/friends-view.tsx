@@ -37,6 +37,7 @@ import {
 } from '@/lib/open-account';
 import { initialsFromName } from '@/lib/profile-format';
 import { fetchSuggestedUsers, type SuggestedUser } from '@/lib/profile-api';
+import { isLivePostId } from '@/lib/post-id';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -321,6 +322,10 @@ export function FriendsView() {
   async function addFriend(person: SuggestedUser) {
     const id = person.supabaseId || person.id;
     if (!id || busyId) return;
+    if (isSupabaseConfigured && !isLivePostId(id)) {
+      Alert.alert('Friends', 'That account was not found.');
+      return;
+    }
     const status = person.friendStatus ?? 'none';
     setBusyId(id);
     try {

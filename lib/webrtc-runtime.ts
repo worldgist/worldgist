@@ -32,8 +32,12 @@ function iceServers(): IceServer[] {
 }
 
 export function isWebRtcAvailable() {
+  const peer =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection
+      : undefined;
   return (
-    typeof RTCPeerConnection === 'function' &&
+    typeof peer === 'function' &&
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices?.getUserMedia)
   );
@@ -44,10 +48,14 @@ export function getRtcView() {
 }
 
 export function createPeerConnection() {
-  if (typeof RTCPeerConnection !== 'function') {
+  const Peer =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { RTCPeerConnection?: typeof RTCPeerConnection }).RTCPeerConnection
+      : undefined;
+  if (typeof Peer !== 'function') {
     throw new Error('Voice and video calls are not available in this browser.');
   }
-  return new RTCPeerConnection({ iceServers: iceServers() });
+  return new Peer({ iceServers: iceServers() });
 }
 
 export async function getCallMedia(video: boolean): Promise<MediaStreamLike> {

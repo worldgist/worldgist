@@ -1,7 +1,7 @@
 import { AuthColors } from '@/constants/auth';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 type CallControlProps = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -20,7 +20,9 @@ export function CallControl({ icon, label, active, muted, accept, end, onPress }
   return (
     <Pressable
       onPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        if (Platform.OS !== 'web') {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+        }
         onPress();
       }}
       style={styles.wrap}>

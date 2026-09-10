@@ -3,7 +3,7 @@ import { AuthColors } from '@/constants/auth';
 import { CURRENT_USER } from '@/constants/chats';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { useEffect } from 'react';
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 type LocalPreviewProps = {
   cameraOn: boolean;
@@ -15,14 +15,16 @@ type LocalPreviewProps = {
 
 export function LocalPreview({ cameraOn, muted, facing, style, compact }: LocalPreviewProps) {
   const [permission, requestPermission] = useCameraPermissions();
+  const nativeCamera = Platform.OS !== 'web';
 
   useEffect(() => {
+    if (!nativeCamera) return;
     if (cameraOn && permission && !permission.granted) {
       void requestPermission();
     }
-  }, [cameraOn, permission, requestPermission]);
+  }, [cameraOn, nativeCamera, permission, requestPermission]);
 
-  const showCamera = cameraOn && permission?.granted;
+  const showCamera = nativeCamera && cameraOn && permission?.granted;
 
   return (
     <View style={[styles.frame, compact && styles.compact, style]}>
@@ -37,7 +39,9 @@ export function LocalPreview({ cameraOn, muted, facing, style, compact }: LocalP
       ) : (
         <View style={styles.fallback}>
           <Avatar initials={CURRENT_USER.initials} color={CURRENT_USER.color} size={compact ? 42 : 72} />
-          <Text style={styles.fallbackText}>{cameraOn ? 'Camera unavailable' : 'Camera off'}</Text>
+          <Text style={styles.fallbackText}>
+            {cameraOn ? (nativeCamera ? 'Camera unavailable' : 'Starting camera…') : 'Camera off'}
+          </Text>
         </View>
       )}
       {muted ? (

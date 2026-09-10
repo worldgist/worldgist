@@ -248,8 +248,13 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   }
 
   async function sendFriendRequest() {
-    const id = liveUserId || display.id;
-    if (!id || friendBusy || blocked) return;
+    const id = liveUserId;
+    if (!id || friendBusy || blocked) {
+      if (!id && !isSelf) {
+        Alert.alert('Friends', 'That account was not found.');
+      }
+      return;
+    }
     setFriendBusy(true);
     const prev = friendStatus;
     try {

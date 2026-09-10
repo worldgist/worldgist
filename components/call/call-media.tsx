@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, type ComponentType } from 'react';
+import { createElement, useEffect, useRef, type ComponentType, type CSSProperties } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { getRtcView, streamUrl, type MediaStreamLike } from '@/lib/webrtc-runtime';
 
@@ -9,6 +9,26 @@ type CallMediaProps = {
   zOrder?: number;
   style?: StyleProp<ViewStyle>;
 };
+
+function flattenDomStyle(style?: StyleProp<ViewStyle>, mirror?: boolean): CSSProperties {
+  const flat = (StyleSheet.flatten(style) ?? {}) as Record<string, unknown>;
+  const out: CSSProperties = {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+  };
+  for (const [key, value] of Object.entries(flat)) {
+    if (value == null || key === 'transform') continue;
+    (out as Record<string, unknown>)[key] = value;
+  }
+  if (mirror) out.transform = 'scaleX(-1)';
+  return out;
+}
 
 function WebMedia({ stream, muted, mirror, style }: CallMediaProps) {
   const node = useRef<HTMLVideoElement | null>(null);
@@ -22,16 +42,13 @@ function WebMedia({ stream, muted, mirror, style }: CallMediaProps) {
       el.srcObject = null;
     };
   }, [muted, stream]);
+
   return createElement('video', {
     autoPlay: true,
     playsInline: true,
     muted: Boolean(muted),
     ref: node,
-    style: [
-      StyleSheet.absoluteFill,
-      { objectFit: 'cover', transform: mirror ? 'scaleX(-1)' : undefined },
-      style,
-    ],
+    style: flattenDomStyle(style, mirror),
   });
 }
 
@@ -47,6 +64,7 @@ export function CallMedia({ stream, mirror, muted, style, zOrder = 0 }: CallMedi
     | null;
 
   if (Platform.OS === 'web') {
+    if (!stream) return <View style={style} />;
     return <WebMedia stream={stream} muted={muted} mirror={mirror} style={style} />;
   }
   if (!RTCView || !stream) {

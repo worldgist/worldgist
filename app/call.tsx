@@ -17,7 +17,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 type Phase = 'incoming' | 'ringing' | 'connecting' | 'connected' | 'ended';
@@ -81,7 +81,7 @@ export default function CallScreen() {
   useEffect(() => {
     if (phase !== 'connected') return;
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => clearTimeout(timer);
+    return () => clearInterval(timer);
   }, [phase]);
 
   useEffect(() => {
@@ -247,7 +247,10 @@ export default function CallScreen() {
               <Text style={styles.hint}>Your microphone is off</Text>
             ) : null}
             {live && !session.mediaReady && phase !== 'ended' && !isWebRtcAvailable() ? (
-              <Text style={styles.hint}>Live media needs a development build on this phone.</Text>
+              <Text style={styles.hint}>
+                Live media needs a browser with camera/mic access (HTTPS) or a development build on
+                phone.
+              </Text>
             ) : null}
             {session.error && phase !== 'ended' ? <Text style={styles.hint}>{session.error}</Text> : null}
           </View>
