@@ -62,12 +62,14 @@ export function AuthInput({
 
 const styles = StyleSheet.create({
   wrap: {
-    height: 52,
-    borderRadius: 12,
+    width: '100%',
+    alignSelf: 'stretch',
+    height: 56,
+    borderRadius: 14,
     borderWidth: 1.2,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   wrapDark: {
     backgroundColor: AuthColors.darkInput,
@@ -88,7 +90,9 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    fontSize: 15,
+    width: '100%',
+    minWidth: 0,
+    fontSize: 16,
     paddingVertical: 0,
   },
   eye: {

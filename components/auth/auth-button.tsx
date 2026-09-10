@@ -31,7 +31,9 @@ export function AuthButton({ label, onPress, disabled = false, busy = false }: A
 
 const styles = StyleSheet.create({
   button: {
-    height: 54,
+    width: '100%',
+    alignSelf: 'stretch',
+    height: 56,
     borderRadius: 14,
     backgroundColor: AuthColors.primary,
     alignItems: 'center',

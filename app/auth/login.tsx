@@ -193,7 +193,8 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 24,
+    width: '100%',
+    paddingHorizontal: 16,
     paddingBottom: 48,
   },
   hero: {
@@ -219,7 +220,9 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   form: {
-    gap: 12,
+    width: '100%',
+    alignSelf: 'stretch',
+    gap: 14,
   },
   forgotWrap: {
     alignSelf: 'flex-end',

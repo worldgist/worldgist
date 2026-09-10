@@ -37,6 +37,8 @@ export function GoogleAuth({ label, onPress, theme = 'light' }: GoogleAuthProps)
 
 const styles = StyleSheet.create({
   wrap: {
+    width: '100%',
+    alignSelf: 'stretch',
     alignItems: 'center',
     gap: 16,
   },

@@ -155,14 +155,16 @@ function CountryRow({
 
 const styles = StyleSheet.create({
   field: {
-    height: 52,
-    borderRadius: 12,
+    width: '100%',
+    alignSelf: 'stretch',
+    height: 56,
+    borderRadius: 14,
     borderWidth: 1.2,
     borderColor: AuthColors.lightBorder,
     backgroundColor: AuthColors.white,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     gap: 10,
   },
   flag: {

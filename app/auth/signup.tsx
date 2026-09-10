@@ -234,7 +234,7 @@ export default function SignupScreen() {
               value={fullName}
               onChangeText={setFullName}
             />
-            <View>
+            <View style={styles.fieldGroup}>
               <AuthInput
                 icon="at-outline"
                 placeholder="Username"
@@ -254,7 +254,7 @@ export default function SignupScreen() {
                 okText="Username is available."
               />
             </View>
-            <View>
+            <View style={styles.fieldGroup}>
               <AuthInput
                 icon="mail-outline"
                 placeholder="Email"
@@ -274,7 +274,7 @@ export default function SignupScreen() {
               />
             </View>
             <CountrySelect country={country} onCountryChange={setCountry} />
-            <View>
+            <View style={styles.fieldGroup}>
               <PhoneInput
                 country={country}
                 onCountryChange={setCountry}
@@ -376,7 +376,8 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 24,
+    width: '100%',
+    paddingHorizontal: 16,
     paddingBottom: 48,
   },
   hero: {
@@ -401,7 +402,13 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   form: {
-    gap: 12,
+    width: '100%',
+    alignSelf: 'stretch',
+    gap: 14,
+  },
+  fieldGroup: {
+    width: '100%',
+    alignSelf: 'stretch',
   },
   hint: {
     marginTop: 6,
