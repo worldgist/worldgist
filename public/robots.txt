@@ -1,8 +1,10 @@
 User-agent: *
 Allow: /
 Allow: /auth
+Allow: /auth/login
 Allow: /auth/signup
 Allow: /help
+Allow: /explore
 Disallow: /chat
 Disallow: /contact
 Disallow: /contacts
