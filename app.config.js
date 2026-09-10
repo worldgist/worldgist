@@ -12,7 +12,7 @@ const expo = {
   slug: 'worldgist',
   version: '1.0.0',
   orientation: 'portrait',
-  icon: './assets/images/logo.png',
+  icon: './assets/images/icon.png',
   scheme: 'worldgist',
   userInterfaceStyle: 'automatic',
   ios: {
@@ -27,7 +27,9 @@ const expo = {
     package: 'com.worldgist.app',
     adaptiveIcon: {
       backgroundColor: '#FFFFFF',
-      foregroundImage: './assets/images/logo.png',
+      foregroundImage: './assets/images/android-icon-foreground.png',
+      backgroundImage: './assets/images/android-icon-background.png',
+      monochromeImage: './assets/images/android-icon-monochrome.png',
     },
     edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
@@ -52,7 +54,7 @@ const expo = {
   web: {
     bundler: 'metro',
     output: 'single',
-    favicon: './assets/images/logo.png',
+    favicon: './assets/images/favicon.png',
     name: 'Worldgist',
     shortName: 'Worldgist',
     description: 'Connect Share Belong',
@@ -108,7 +110,7 @@ const expo = {
     [
       'expo-notifications',
       {
-        icon: './assets/images/logo.png',
+        icon: './assets/images/icon.png',
         color: '#7B4DFF',
         sounds: [],
         defaultChannel: 'default',

@@ -1,3 +1,4 @@
+import { BrandLogo } from '@/components/brand-logo';
 import { Avatar } from '@/components/chat/avatar';
 import { AuthColors } from '@/constants/auth';
 import { useProfile } from '@/context/profile-context';
@@ -16,9 +17,7 @@ export function HomeHeader({ searching = false, onToggleSearch }: HomeHeaderProp
   return (
     <View style={styles.wrap}>
       <View style={styles.brand}>
-        <Text style={styles.brandTitle}>
-          World<Text style={styles.brandAccent}>gist</Text>
-        </Text>
+        <BrandLogo size="sm" />
         <Text style={styles.tagline}>Connect Share Belong</Text>
       </View>
 
@@ -65,15 +64,6 @@ const styles = StyleSheet.create({
   brand: {
     flexShrink: 1,
     paddingRight: 8,
-  },
-  brandTitle: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: AuthColors.lightText,
-    letterSpacing: -0.4,
-  },
-  brandAccent: {
-    color: AuthColors.primary,
   },
   tagline: {
     marginTop: 1,
