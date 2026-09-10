@@ -123,9 +123,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   const [photoView, setPhotoView] = useState<{ kind: ProfilePhotoKind; uri: string } | null>(null);
   const [photoSheet, setPhotoSheet] = useState<ProfilePhotoKind | null>(null);
   const [seenLine, setSeenLine] = useState('');
-  const [friendStatus, setFriendStatus] = useState<FriendshipStatus>(
-    display.viewerFollowing ? 'friends' : 'none',
-  );
+  const [friendStatus, setFriendStatus] = useState<FriendshipStatus>('none');
   const [friendRequestId, setFriendRequestId] = useState<string | undefined>();
   const [friendBusy, setFriendBusy] = useState(false);
 
@@ -133,9 +131,11 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   const canMessage = Boolean(!isSelf && liveUserId);
 
   useEffect(() => {
-    setFriendStatus(display.viewerFollowing ? 'friends' : 'none');
+    // Reset when switching profiles; real status comes from friendship_status RPC.
+    // Do not map viewerFollowing → friends (one-way follow is not a friendship).
+    setFriendStatus('none');
     setFriendRequestId(undefined);
-  }, [display.id, display.viewerFollowing]);
+  }, [display.id]);
 
   useEffect(() => {
     if (isSelf || !liveUserId || !isSupabaseConfigured) return;

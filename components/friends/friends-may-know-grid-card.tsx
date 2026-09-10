@@ -22,7 +22,6 @@ type FriendsMayKnowGridCardProps = {
 function resolveStatus(person: SuggestedUser, friendStatus?: FriendshipStatus): FriendshipStatus {
   if (friendStatus) return friendStatus;
   if (person.friendStatus) return person.friendStatus;
-  if (person.viewerFollowing) return 'friends';
   return 'none';
 }
 

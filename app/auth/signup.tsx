@@ -1,6 +1,7 @@
 import { AuthButton } from '@/components/auth/auth-button';
 import { AuthHeader } from '@/components/auth/auth-header';
 import { AuthInput } from '@/components/auth/auth-input';
+import { CountrySelect } from '@/components/auth/country-select';
 import { GoogleAuth } from '@/components/auth/google-auth';
 import { OrbitHero } from '@/components/auth/orbit-hero';
 import { PhoneInput } from '@/components/auth/phone-input';
@@ -161,6 +162,9 @@ export default function SignupScreen() {
           full_name: fullName.trim(),
           username: handle,
           phone: phoneNumber,
+          country: country.name,
+          country_iso2: country.iso2,
+          location: country.name,
         },
       },
     });
@@ -177,6 +181,13 @@ export default function SignupScreen() {
     acceptPolicy('privacy');
     patchSettings({ email: mail, phone: phoneNumber });
     if (data.session) {
+      // Persist country onto profile when signup returns a session immediately.
+      // (handle_new_user also reads location/country from metadata once migrated.)
+      void supabase.rpc('update_own_profile', {
+        p_username: handle,
+        p_display_name: fullName.trim(),
+        p_location: country.name,
+      });
       router.push('/auth/setup-pin');
       return;
     }
@@ -256,6 +267,7 @@ export default function SignupScreen() {
                 okText="Email is available."
               />
             </View>
+            <CountrySelect country={country} onCountryChange={setCountry} />
             <View>
               <PhoneInput
                 country={country}

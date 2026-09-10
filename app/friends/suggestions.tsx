@@ -4,7 +4,7 @@ import { AuthColors } from '@/constants/auth';
 import { useAuth } from '@/context/auth-context';
 import { cancelOutgoingFriendRequest, followUser } from '@/lib/api';
 import { toSafeUserMessage } from '@/lib/errors';
-import { listFriendRequests } from '@/lib/friends-api';
+import { listFriendRequests, withFriendshipStatuses } from '@/lib/friends-api';
 import { openAccount } from '@/lib/open-account';
 import { fetchSuggestedUsers, type SuggestedUser } from '@/lib/profile-api';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -56,13 +56,14 @@ export default function FriendsSuggestionsScreen() {
         fetchSuggestedUsers(PREVIEW_LIMIT),
         listFriendRequests('incoming'),
       ]);
+      const enriched = await withFriendshipStatuses(rows);
       const requestIds = new Set(requests.map((item) => item.userId));
       setItems(
-        rows.filter(
+        enriched.filter(
           (row) =>
             row.id !== user?.id &&
-            !row.viewerFollowing &&
             row.friendStatus !== 'friends' &&
+            row.friendStatus !== 'incoming' &&
             !requestIds.has(row.supabaseId || row.id),
         ),
       );
@@ -97,7 +98,7 @@ export default function FriendsSuggestionsScreen() {
   async function addFriend(person: SuggestedUser) {
     const id = person.supabaseId || person.id;
     if (!id || busyId) return;
-    const status = person.friendStatus ?? (person.viewerFollowing ? 'friends' : 'none');
+    const status = person.friendStatus ?? 'none';
     setBusyId(id);
     try {
       if (status === 'outgoing') {
@@ -212,9 +213,7 @@ export default function FriendsSuggestionsScreen() {
             <FriendsMayKnowGridCard
               key={person.id}
               person={person}
-              friendStatus={
-                person.friendStatus ?? (person.viewerFollowing ? 'friends' : 'none')
-              }
+              friendStatus={person.friendStatus ?? 'none'}
               busy={busyId === (person.supabaseId || person.id)}
               onOpen={() => openAccount(person.supabaseId || person.id, person)}
               onAdd={() => void addFriend(person)}

@@ -3,6 +3,7 @@ import { bootstrapFriendChat } from '@/lib/friend-chat-bootstrap';
 import { isLivePostId } from '@/lib/post-id';
 import { initialsFromName } from '@/lib/profile-format';
 import { logError } from '@/lib/log';
+import type { SuggestedUser } from '@/lib/profile-api';
 import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { invalidateFeedCaches, invalidateProfileCache } from '@/lib/upstash-cache';
 import { sessionUserId } from '@/lib/session';
@@ -53,10 +54,32 @@ function asStatus(value: unknown): FriendshipState {
 }
 
 async function bustCaches(peerId: string) {
-  const viewerId = await sessionUserId();
-  if (viewerId) void invalidateFeedCaches(viewerId);
-  void invalidateProfileCache(peerId);
-  if (viewerId) void invalidateProfileCache(viewerId);
+  try {
+    const viewerId = await sessionUserId();
+    if (viewerId) void invalidateFeedCaches(viewerId);
+    void invalidateProfileCache(peerId);
+    if (viewerId) void invalidateProfileCache(viewerId);
+  } catch {
+    // Cache bust is best-effort.
+  }
+}
+
+/** Attach live friendship_status onto suggested people so Add friend reflects pending requests. */
+export async function withFriendshipStatuses(people: SuggestedUser[]): Promise<SuggestedUser[]> {
+  if (!isSupabaseConfigured || people.length === 0) return people;
+  const rows = await Promise.all(
+    people.map(async (person) => {
+      const id = person.supabaseId || person.id;
+      if (!isLivePostId(id)) return person;
+      try {
+        const state = await getFriendshipStatus(id);
+        return { ...person, friendStatus: state.status };
+      } catch {
+        return person;
+      }
+    }),
+  );
+  return rows;
 }
 
 export async function getFriendshipStatus(userId: string): Promise<FriendshipState> {
@@ -124,12 +147,16 @@ async function acceptLegacyFollow(userId: string): Promise<FriendshipState | nul
 }
 
 export async function sendFriendRequest(userId: string): Promise<FriendshipState> {
+  if (!isLivePostId(userId)) {
+    throw new Error('That account was not found.');
+  }
   const { data, error } = await supabase.rpc('send_friend_request', { p_user_id: userId });
   if (error) {
     logError('api', error, { action: 'send_friend_request' });
     throw error;
   }
-  await bustCaches(userId);
+  // Never block the success path on cache edge-function failures.
+  void bustCaches(userId);
   return asStatus(data);
 }
 

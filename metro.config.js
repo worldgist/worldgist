@@ -29,6 +29,19 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === 'react-native-webrtc') {
     return resolve(context, '@cloudflare/react-native-webrtc', platform);
   }
+  // Package-exports are disabled; map Vercel Analytics subpaths explicitly.
+  if (moduleName === '@vercel/analytics/react') {
+    return {
+      type: 'sourceFile',
+      filePath: path.resolve(__dirname, 'node_modules/@vercel/analytics/dist/react/index.js'),
+    };
+  }
+  if (moduleName === '@vercel/analytics') {
+    return {
+      type: 'sourceFile',
+      filePath: path.resolve(__dirname, 'node_modules/@vercel/analytics/dist/index.js'),
+    };
+  }
   const origin = context.originModulePath.replace(/\\/g, '/');
   if (origin.includes('/@shopify/flash-list/') && moduleName.startsWith('./components/')) {
     return {

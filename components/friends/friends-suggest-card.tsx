@@ -17,7 +17,7 @@ type FriendsSuggestCardProps = {
 function resolveStatus(person: SuggestedUser, friendStatus?: FriendshipStatus): FriendshipStatus {
   if (friendStatus) return friendStatus;
   if (person.friendStatus) return person.friendStatus;
-  if (person.viewerFollowing) return 'friends';
+  // One-way follow is not a confirmed friendship — still show Add friend.
   return 'none';
 }
 

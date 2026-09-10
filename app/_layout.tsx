@@ -9,6 +9,7 @@ import { StatusLayer } from '@/components/chat/status-layer';
 import { CommentsSheet } from '@/components/feed/comments-sheet';
 import { ShareSheet } from '@/components/feed/share-sheet';
 import { InAppBannerHost } from '@/components/notifications/in-app-banner-host';
+import { VercelAnalytics } from '@/components/vercel-analytics';
 import { CallLogProvider } from '@/context/call-log-context';
 import { StatusProvider } from '@/context/status-context';
 import { NotificationsProvider } from '@/context/notifications-context';
@@ -85,6 +86,7 @@ export default function RootLayout() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
         </Stack>
         <StatusBar style="auto" />
+        <VercelAnalytics />
         </ThemeProvider>
         <InAppBannerHost />
         <CommentsSheet />
