@@ -2,6 +2,7 @@ import type { AppNotification } from '@/constants/notifications';
 import { isPostNotificationKind } from '@/constants/notifications';
 import { chatThreadParams, openAccount } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
+import { resolveNotificationPostTarget } from '@/lib/resolve-notification-post';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { router } from 'expo-router';
 
@@ -47,7 +48,21 @@ export async function openNotificationDestination(
     return;
   }
 
-  if (isPostNotificationKind(item.kind)) {
+  if (isPostNotificationKind(item.kind) || item.postId) {
+    if (item.postId) {
+      const target = await resolveNotificationPostTarget(item);
+      if (target?.postId) {
+        router.push({
+          pathname: '/news/[id]',
+          params: {
+            id: target.postId,
+            ...(target.focusCommentId ? { commentId: target.focusCommentId } : {}),
+            ...(target.highlightReplyId ? { replyId: target.highlightReplyId } : {}),
+          },
+        });
+        return;
+      }
+    }
     if (item.actorId) {
       openAccount(item.actorId);
       return;

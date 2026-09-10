@@ -119,13 +119,13 @@ export default function SharedMediaScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} hitSlop={10} style={styles.headerBtn}>
           <Ionicons name="arrow-back" size={22} color={ChatUi.headerIcon} />
         </Pressable>
         <View style={styles.headerCopy}>
-          <Text style={styles.headerTitle}>Media, links and docs</Text>
+          <Text style={styles.headerTitle}>Media, files and links</Text>
           <Text style={styles.headerSub} numberOfLines={1}>
             {contactName}
           </Text>

@@ -11,21 +11,32 @@ type InlineVideoProps = {
   autoPlay?: boolean;
   /** User explicitly chose to play — bypasses save-data autoplay block. */
   userInitiated?: boolean;
+  /** Start with audio off (default). Feed posts pass false for sound on. */
+  defaultMuted?: boolean;
   compact?: boolean;
   onExpand?: () => void;
 };
 
-export function InlineVideo({ uri, style, autoPlay = true, userInitiated = false, compact, onExpand }: InlineVideoProps) {
+export function InlineVideo({
+  uri,
+  style,
+  autoPlay = true,
+  userInitiated = false,
+  defaultMuted = true,
+  compact,
+  onExpand,
+}: InlineVideoProps) {
   const settings = useContext(AppSettingsContext)?.settings;
   const saveData = Boolean(settings?.saveData);
   const startPlaying = autoPlay && (userInitiated || !saveData);
   const player = useVideoPlayer({ uri }, (instance) => {
     instance.loop = true;
-    instance.muted = true;
+    instance.muted = defaultMuted;
+    instance.volume = 1;
     if (startPlaying) instance.play();
     else instance.pause();
   });
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(defaultMuted);
   const [playing, setPlaying] = useState(startPlaying);
 
   useEffect(() => {
@@ -34,6 +45,25 @@ export function InlineVideo({ uri, style, autoPlay = true, userInitiated = false
     });
     return () => sub.remove();
   }, [player]);
+
+  useEffect(() => {
+    try {
+      player.muted = defaultMuted;
+      player.volume = 1;
+    } catch {
+      // Player may still be loading.
+    }
+    setMuted(defaultMuted);
+  }, [defaultMuted, player, uri]);
+
+  useEffect(() => {
+    if (!startPlaying) return;
+    try {
+      player.play();
+    } catch {
+      // Player may still be loading.
+    }
+  }, [player, startPlaying, uri]);
 
   function togglePlay() {
     if (playing) {
@@ -47,6 +77,7 @@ export function InlineVideo({ uri, style, autoPlay = true, userInitiated = false
     const next = !muted;
     setMuted(next);
     player.muted = next;
+    if (!next) player.volume = 1;
     if (next === false && !playing) player.play();
   }
 
@@ -67,11 +98,13 @@ export function InlineVideo({ uri, style, autoPlay = true, userInitiated = false
           </View>
         </View>
       ) : null}
-      {compact ? null : (
-        <Pressable onPress={toggleMute} hitSlop={6} style={styles.mute}>
-          <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={14} color={AuthColors.white} />
-        </Pressable>
-      )}
+      <Pressable
+        onPress={toggleMute}
+        hitSlop={6}
+        style={[styles.mute, compact && styles.muteCompact]}
+        accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}>
+        <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={compact ? 12 : 14} color={AuthColors.white} />
+      </Pressable>
       {onExpand ? (
         <Pressable onPress={onExpand} hitSlop={6} style={styles.expand}>
           <Ionicons name="expand-outline" size={14} color={AuthColors.white} />
@@ -90,7 +123,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   playWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -119,6 +152,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(17,17,17,0.72)',
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 2,
+  },
+  muteCompact: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    right: 6,
+    bottom: 6,
   },
   expand: {
     position: 'absolute',

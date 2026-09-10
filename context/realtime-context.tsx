@@ -3,8 +3,9 @@ import { useChatCounts } from '@/context/chat-counts-context';
 import { useChatModeration } from '@/context/chat-moderation-context';
 import { fetchLastSeenAt, touchOwnLastSeen } from '@/lib/last-seen';
 import { presentIncomingMessagePush } from '@/lib/message-push';
+import { setMessagePushMuteChecker } from '@/lib/message-push-gate';
 import { recordMetric } from '@/lib/metrics';
-import { onRealtimeStatus, realtimeChannels } from '@/lib/realtime';
+import { onRealtimeStatus, openRealtimeChannel, openSharedRealtimeChannel, realtimeChannels } from '@/lib/realtime';
 import { isLivePostId } from '@/lib/post-id';
 import { setOpenChatForPush } from '@/lib/push';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -35,11 +36,13 @@ const RealtimeContext = createContext<RealtimeValue | null>(null);
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { addUnread } = useChatCounts();
-  const { isUserBlocked, isMessageBlocked } = useChatModeration();
+  const { isUserBlocked, isMessageBlocked, isUserMuted } = useChatModeration();
   const isUserBlockedRef = useRef(isUserBlocked);
   const isMessageBlockedRef = useRef(isMessageBlocked);
+  const isUserMutedRef = useRef(isUserMuted);
   isUserBlockedRef.current = isUserBlocked;
   isMessageBlockedRef.current = isMessageBlocked;
+  isUserMutedRef.current = isUserMuted;
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [seen, setSeen] = useState<Record<string, string>>({});
@@ -52,12 +55,18 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     return () => setOpenChatForPush(null);
   }, [activeConversationId]);
 
+  useEffect(() => {
+    setMessagePushMuteChecker((conversationId, peerUserId) =>
+      isUserMutedRef.current(conversationId, peerUserId),
+    );
+  }, []);
+
   const peers = useRef(new Map<string, { count: number; channel: RealtimeChannel }>());
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
     const userId = user.id;
-    const mine = supabase.channel(realtimeChannels.presence(userId), {
+    const mine = openSharedRealtimeChannel(realtimeChannels.presence(userId), {
       config: { presence: { key: userId } },
     });
     const publish = () => {
@@ -89,8 +98,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
-    const channel = supabase
-      .channel(realtimeChannels.inbox(user.id))
+    const channel = openRealtimeChannel(realtimeChannels.inbox(user.id))
       .on(
         'postgres_changes',
         {
@@ -121,6 +129,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           }
           addUnread(row.conversation_id, 1);
           setInboxTick((current) => current + 1);
+          if (isUserMutedRef.current(row.conversation_id, row.sender_id)) return;
           void presentIncomingMessagePush({
             id: row.id,
             conversationId: row.conversation_id,
@@ -138,11 +147,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   const watchUser = useCallback((userId: string) => {
     if (!isSupabaseConfigured || !userId) return () => undefined;
+    // Own presence is already tracked on this topic by RealtimeProvider.
+    if (userId === user?.id) return () => undefined;
     const existing = peers.current.get(userId);
     if (existing) {
       existing.count += 1;
     } else {
-      const channel = supabase.channel(realtimeChannels.presence(userId), {
+      const channel = openSharedRealtimeChannel(realtimeChannels.presence(userId), {
         config: { presence: { key: userId } },
       });
       const remember = (iso?: string) => {
@@ -188,7 +199,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         return next;
       });
     };
-  }, []);
+  }, [user?.id]);
 
   const isOnline = useCallback((userId: string) => Boolean(online[userId]), [online]);
   const lastSeenAt = useCallback((userId: string) => seen[userId] ?? null, [seen]);

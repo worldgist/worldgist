@@ -5,6 +5,7 @@ import {
   getConversationCache,
   setConversationCache,
 } from '@/lib/conversation-cache';
+import { subscribeInboxRefresh } from '@/lib/inbox-refresh';
 import { fetchConversations } from '@/lib/live-chat';
 import { logError } from '@/lib/log';
 import { sessionUserId } from '@/lib/session';
@@ -65,6 +66,10 @@ export function useConversations(enabled = true) {
   useEffect(() => {
     void reload();
   }, [inboxTick, reload]);
+
+  useEffect(() => subscribeInboxRefresh(() => {
+    void reload();
+  }), [reload]);
 
   return { items, loading, reload };
 }

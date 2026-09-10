@@ -1,3 +1,4 @@
+import { Avatar } from '@/components/chat/avatar';
 import { MediaViewer } from '@/components/chat/media-viewer';
 import { CommentRow } from '@/components/feed/comment-row';
 import { CommentMedia, CommentMediaAction } from '@/components/feed/comment-media';
@@ -7,6 +8,7 @@ import type { CommentAttachment, PostComment } from '@/constants/comments';
 import { getAccountByHandle } from '@/constants/accounts';
 import { useEngagement } from '@/context/engagement-context';
 import { useAuth } from '@/context/auth-context';
+import { useProfile } from '@/context/profile-context';
 import { useReplyMutation } from '@/hooks/use-social-mutations';
 import { useMentionInput } from '@/hooks/use-mention-input';
 import { useRepliesRealtime } from '@/hooks/use-realtime-channels';
@@ -83,7 +85,12 @@ function attachmentFromAsset(
   };
 }
 
-function usePostThreadState(postId: string | undefined, active: boolean, onBeforeProfileNavigate?: () => void) {
+function usePostThreadState(
+  postId: string | undefined,
+  active: boolean,
+  onBeforeProfileNavigate?: () => void,
+  focus?: { commentId?: string; replyId?: string; onCommentLayout?: (commentId: string, y: number) => void },
+) {
   const {
     commentsFor,
     addComment,
@@ -102,6 +109,9 @@ function usePostThreadState(postId: string | undefined, active: boolean, onBefor
   const [pending, setPending] = useState<CommentAttachment | null>(null);
   const [viewer, setViewer] = useState<CommentAttachment | null>(null);
   const [remote, setRemote] = useState<PostComment[]>([]);
+  const [highlightId, setHighlightId] = useState<string | undefined>(
+    focus?.replyId ?? focus?.commentId,
+  );
 
   const local = postId ? commentsFor(postId) : [];
   const comments = useMemo(() => {
@@ -129,20 +139,47 @@ function usePostThreadState(postId: string | undefined, active: boolean, onBefor
     }
     if (!isLivePostId(postId)) return;
     let alive = true;
-    void fetchReplies(postId).then((page) => {
+    void (async () => {
+      const page = await fetchReplies(postId);
       if (!alive) return;
-      setRemote(page.items.map((post) => ({ ...commentFromPost(post), postId })));
-    });
+      const rootComments = page.items.map((post) => commentFromPost(post, postId));
+      const nestedPages = await Promise.all(
+        rootComments.map(async (root) => {
+          const nested = await fetchReplies(root.id);
+          return nested.items.map((post) => ({
+            ...commentFromPost(post, postId),
+            parentId: root.id,
+            postId,
+          }));
+        }),
+      );
+      if (!alive) return;
+      setRemote([...rootComments, ...nestedPages.flat()]);
+    })();
     return () => {
       alive = false;
     };
   }, [active, postId]);
 
+  useEffect(() => {
+    const focusId = focus?.commentId;
+    if (!focusId) return;
+    setExpanded((current) => new Set(current).add(focusId));
+    setHighlightId(focus?.replyId ?? focusId);
+    const timer = setTimeout(() => setHighlightId(undefined), 3500);
+    return () => clearTimeout(timer);
+  }, [focus?.commentId, focus?.replyId, comments.length]);
+
   useRepliesRealtime(active ? postId : undefined, (replyId) => {
     if (!postId) return;
     void fetchPostCard(replyId).then((post) => {
       if (!post) return;
-      const comment = { ...commentFromPost(post), postId };
+      const comment = {
+        ...commentFromPost(post, postId),
+        parentId:
+          post.replyToId && post.replyToId !== postId ? post.replyToId : undefined,
+        postId,
+      };
       if (post.authorId === 'me') return;
       setRemote((current) => (current.some((item) => item.id === comment.id) ? current : [...current, comment]));
     });
@@ -267,6 +304,9 @@ function usePostThreadState(postId: string | undefined, active: boolean, onBefor
     openCommentProfile,
     canSend: Boolean(draft.trim() || pending),
     mention,
+    highlightId,
+    focusCommentId: focus?.commentId,
+    onCommentLayout: focus?.onCommentLayout,
   };
 }
 
@@ -274,32 +314,63 @@ type PostThreadRootProps = {
   postId: string;
   active?: boolean;
   onBeforeProfileNavigate?: () => void;
+  focusCommentId?: string;
+  highlightReplyId?: string;
+  onCommentLayout?: (commentId: string, y: number) => void;
   children: ReactNode;
 };
 
-export function PostThreadRoot({ postId, active = true, onBeforeProfileNavigate, children }: PostThreadRootProps) {
-  const thread = usePostThreadState(postId, active, onBeforeProfileNavigate);
+export function PostThreadRoot({
+  postId,
+  active = true,
+  onBeforeProfileNavigate,
+  focusCommentId,
+  highlightReplyId,
+  onCommentLayout,
+  children,
+}: PostThreadRootProps) {
+  const thread = usePostThreadState(postId, active, onBeforeProfileNavigate, {
+    commentId: focusCommentId,
+    replyId: highlightReplyId,
+    onCommentLayout,
+  });
   return <PostThreadContext.Provider value={thread}>{children}</PostThreadContext.Provider>;
 }
 
-export function PostThreadList() {
+export function PostThreadList({ facebookStyle = false }: { facebookStyle?: boolean }) {
   const thread = usePostThreadContext();
 
   if (thread.roots.length === 0) {
-    return <Text style={styles.empty}>Be the first to reply.</Text>;
+    return (
+      <View style={styles.emptyWrap}>
+        <Ionicons name="chatbubbles-outline" size={40} color={AuthColors.lightBorder} />
+        <Text style={styles.emptyTitle}>No comments yet</Text>
+        <Text style={styles.empty}>Be the first to comment.</Text>
+      </View>
+    );
   }
 
   return (
     <>
       {thread.roots.map((comment) => {
         const replies = thread.repliesByParent[comment.id] ?? [];
-        const showReplies = thread.expanded.has(comment.id) || replies.length <= 1;
+        const forceExpand =
+          thread.focusCommentId === comment.id ||
+          replies.some((reply) => reply.id === thread.focusCommentId || reply.id === thread.highlightId);
+        const showReplies =
+          forceExpand || thread.expanded.has(comment.id) || replies.length <= 1;
+        const hiddenCount = Math.max(0, replies.length - 1);
         return (
-          <View key={comment.id}>
+          <View
+            key={comment.id}
+            onLayout={(event) => {
+              thread.onCommentLayout?.(comment.id, event.nativeEvent.layout.y);
+            }}>
             <CommentRow
               comment={comment}
               liked={thread.isCommentLiked(comment.id)}
               replyCount={replies.length}
+              highlighted={thread.highlightId === comment.id}
               onLike={() => thread.toggleCommentLike(comment.id)}
               onReply={() => thread.startReply(comment)}
               onProfile={() => thread.openCommentProfile(comment)}
@@ -307,16 +378,26 @@ export function PostThreadList() {
             />
             {showReplies
               ? replies.map((reply) => (
-                  <CommentRow
+                  <View
                     key={reply.id}
-                    comment={reply}
-                    nested
-                    liked={thread.isCommentLiked(reply.id)}
-                    onLike={() => thread.toggleCommentLike(reply.id)}
-                    onReply={() => thread.startReply(reply)}
-                    onProfile={() => thread.openCommentProfile(reply)}
-                    onOpenAttachment={thread.openAttachment}
-                  />
+                    onLayout={(event) => {
+                      // Nested y is relative to this thread group — approximate with parent y.
+                      thread.onCommentLayout?.(
+                        reply.id,
+                        event.nativeEvent.layout.y,
+                      );
+                    }}>
+                    <CommentRow
+                      comment={reply}
+                      nested
+                      liked={thread.isCommentLiked(reply.id)}
+                      highlighted={thread.highlightId === reply.id}
+                      onLike={() => thread.toggleCommentLike(reply.id)}
+                      onReply={() => thread.startReply(reply)}
+                      onProfile={() => thread.openCommentProfile(reply)}
+                      onOpenAttachment={thread.openAttachment}
+                    />
+                  </View>
                 ))
               : replies.slice(0, 1).map((reply) => (
                   <CommentRow
@@ -324,18 +405,21 @@ export function PostThreadList() {
                     comment={reply}
                     nested
                     liked={thread.isCommentLiked(reply.id)}
+                    highlighted={thread.highlightId === reply.id}
                     onLike={() => thread.toggleCommentLike(reply.id)}
                     onReply={() => thread.startReply(reply)}
                     onProfile={() => thread.openCommentProfile(reply)}
                     onOpenAttachment={thread.openAttachment}
                   />
                 ))}
-            {replies.length > 1 && !thread.expanded.has(comment.id) ? (
+            {replies.length > 1 && !showReplies ? (
               <Pressable
                 onPress={() => thread.setExpanded((current) => new Set(current).add(comment.id))}
-                style={styles.moreReplies}>
+                style={[styles.moreReplies, facebookStyle && styles.moreRepliesFb]}>
                 <View style={styles.moreLine} />
-                <Text style={styles.moreText}>View {replies.length} replies</Text>
+                <Text style={styles.moreText}>
+                  View {hiddenCount} more {hiddenCount === 1 ? 'reply' : 'replies'}
+                </Text>
               </Pressable>
             ) : null}
           </View>
@@ -347,21 +431,112 @@ export function PostThreadList() {
 
 type PostThreadComposerProps = {
   showMediaBar?: boolean;
+  facebookStyle?: boolean;
   paddingBottom?: number;
 };
 
 export const PostThreadComposer = forwardRef(function PostThreadComposer(
-  { showMediaBar = true, paddingBottom = 0 }: PostThreadComposerProps,
+  { showMediaBar = true, facebookStyle = false, paddingBottom = 0 }: PostThreadComposerProps,
   ref: Ref<PostThreadComposerHandle>,
 ) {
   const inputRef = useRef<TextInput>(null);
   const thread = usePostThreadContext();
+  const { profile } = useProfile();
 
   useImperativeHandle(ref, () => ({
     focus: () => {
       setTimeout(() => inputRef.current?.focus(), 50);
     },
   }));
+
+  if (facebookStyle) {
+    return (
+      <View style={[styles.composerWrap, styles.composerWrapFb, { paddingBottom }]}>
+        {thread.replyTo ? (
+          <View style={styles.replyBar}>
+            <Text style={styles.replyBarText} numberOfLines={1}>
+              Replying to {thread.replyTo.name}
+            </Text>
+            <Pressable onPress={() => thread.setReplyTo(null)} hitSlop={8}>
+              <Ionicons name="close" size={16} color={AuthColors.lightMuted} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {thread.pending ? (
+          <View style={styles.pending}>
+            {thread.pending.type === 'file' ? (
+              <View style={styles.pendingFile}>
+                <Ionicons name="document-text" size={16} color={AuthColors.primary} />
+                <View style={styles.pendingCopy}>
+                  <Text style={styles.pendingName} numberOfLines={1}>
+                    {thread.pending.fileName}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <CommentMedia attachment={thread.pending} compact />
+            )}
+            <Pressable onPress={() => thread.setPending(null)} hitSlop={8} style={styles.pendingClear}>
+              <Ionicons name="close" size={14} color={AuthColors.lightText} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        <MentionSuggestions
+          visible={thread.mention.showSuggestions}
+          loading={thread.mention.loading}
+          items={thread.mention.suggestions}
+          onPick={thread.mention.pickMention}
+        />
+
+        <View style={styles.fbComposer}>
+          <Avatar
+            initials={profile.initials}
+            color={profile.color}
+            size={36}
+            uri={profile.avatarUri}
+          />
+          <View style={styles.fbInputWrap}>
+            <TextInput
+              ref={inputRef}
+              value={thread.draft}
+              onChangeText={thread.mention.onChangeText}
+              onSelectionChange={thread.mention.onSelectionChange}
+              placeholder={
+                thread.replyTo ? `Reply to ${thread.replyTo.name}...` : 'Write a comment...'
+              }
+              placeholderTextColor={AuthColors.lightMuted}
+              style={styles.fbInput}
+              multiline
+            />
+            <View style={styles.fbTools}>
+              <Pressable
+                hitSlop={6}
+                onPress={() => void thread.pickLibrary(['images'])}
+                style={styles.fbTool}>
+                <Ionicons name="camera-outline" size={20} color={AuthColors.lightMuted} />
+              </Pressable>
+              <Pressable
+                hitSlop={6}
+                onPress={() => {
+                  thread.mention.insertAtSymbol();
+                  inputRef.current?.focus();
+                }}
+                style={styles.fbTool}>
+                <Ionicons name="happy-outline" size={20} color={AuthColors.lightMuted} />
+              </Pressable>
+              {thread.canSend ? (
+                <Pressable onPress={thread.send} style={styles.fbSend} hitSlop={6}>
+                  <Ionicons name="send" size={16} color={AuthColors.primary} />
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.composerWrap, { paddingBottom }]}>
@@ -511,6 +686,7 @@ type PostThreadPanelProps = {
   active?: boolean;
   listMaxHeight?: number;
   showMediaBar?: boolean;
+  facebookStyle?: boolean;
   onBeforeProfileNavigate?: () => void;
 };
 
@@ -518,34 +694,58 @@ export function PostThreadPanel({
   postId,
   active = true,
   listMaxHeight,
-  showMediaBar = true,
+  showMediaBar,
+  facebookStyle = false,
   onBeforeProfileNavigate,
 }: PostThreadPanelProps) {
   const insets = useSafeAreaInsets();
+  const mediaBar = showMediaBar ?? !facebookStyle;
 
   return (
     <PostThreadRoot postId={postId} active={active} onBeforeProfileNavigate={onBeforeProfileNavigate}>
       <ScrollView
-        style={listMaxHeight ? { maxHeight: listMaxHeight } : undefined}
-        contentContainerStyle={styles.listContent}
+        style={facebookStyle ? styles.flexList : listMaxHeight ? { maxHeight: listMaxHeight } : undefined}
+        contentContainerStyle={[styles.listContent, facebookStyle && styles.listContentFb]}
         keyboardShouldPersistTaps="handled">
-        <PostThreadList />
+        <PostThreadList facebookStyle={facebookStyle} />
       </ScrollView>
-      <PostThreadComposer showMediaBar={showMediaBar} paddingBottom={Math.max(insets.bottom, 12)} />
+      <PostThreadComposer
+        facebookStyle={facebookStyle}
+        showMediaBar={mediaBar}
+        paddingBottom={facebookStyle ? 8 : Math.max(insets.bottom, 12)}
+      />
       <PostThreadViewer />
     </PostThreadRoot>
   );
 }
 
 const styles = StyleSheet.create({
+  flexList: {
+    flex: 1,
+  },
   listContent: {
     paddingHorizontal: 16,
     paddingBottom: 12,
   },
+  listContentFb: {
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 20,
+  },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingVertical: 48,
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: AuthColors.lightText,
+  },
   empty: {
     textAlign: 'center',
     color: AuthColors.lightMuted,
-    paddingVertical: 28,
+    fontSize: 14,
   },
   moreReplies: {
     marginLeft: 46,
@@ -553,6 +753,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  moreRepliesFb: {
+    marginLeft: 44,
+    marginTop: 2,
+    marginBottom: 8,
   },
   moreLine: {
     width: 22,
@@ -562,12 +767,15 @@ const styles = StyleSheet.create({
   moreText: {
     fontSize: 13,
     fontWeight: '700',
-    color: AuthColors.primary,
+    color: AuthColors.lightMuted,
   },
   composerWrap: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: AuthColors.lightBorder,
     backgroundColor: AuthColors.white,
+  },
+  composerWrapFb: {
+    borderTopColor: AuthColors.lightFill,
   },
   replyBar: {
     flexDirection: 'row',
@@ -659,5 +867,49 @@ const styles = StyleSheet.create({
   },
   sendOff: {
     opacity: 0.4,
+  },
+  fbComposer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  fbInputWrap: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 20,
+    backgroundColor: AuthColors.lightFill,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 4,
+  },
+  fbInput: {
+    flex: 1,
+    maxHeight: 100,
+    paddingVertical: 8,
+    paddingRight: 8,
+    fontSize: 15,
+    color: AuthColors.lightText,
+  },
+  fbTools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 4,
+  },
+  fbTool: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fbSend: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

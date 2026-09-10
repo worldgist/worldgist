@@ -8,9 +8,13 @@ export type PostMediaPreview = {
 
 export function postMediaPreview(post: NewsPost): PostMediaPreview | null {
   if (post.video) {
+    const poster =
+      post.videoPoster ||
+      (post.image && post.image !== post.video ? post.image : undefined) ||
+      '';
     return {
       type: 'video',
-      thumbUri: post.videoPoster || post.image || post.video,
+      thumbUri: poster || post.video,
       mediaUri: post.video,
     };
   }

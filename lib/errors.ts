@@ -4,6 +4,7 @@ const SAFE_FALLBACK = 'Something went wrong. Try again.';
 
 const CODE_MESSAGES: Record<string, string> = {
   '42501': "You don't have permission to do that.",
+  '42702': 'Could not save that post. Try again without special formatting, or contact support.',
   '22023': 'That input is not valid.',
   P0001: 'That action is not allowed right now.',
   '23505': 'That already exists.',
@@ -48,11 +49,21 @@ export function toSafeUserMessage(error: unknown, fallback = SAFE_FALLBACK): str
   if (lower.includes('sign in required') || lower.includes('jwt') || lower.includes('not authenticated')) {
     return 'Sign in to continue.';
   }
-  if (lower.includes('timed out') || lower.includes('network request failed')) {
+  if (
+    lower.includes('timed out') ||
+    lower.includes('network request failed') ||
+    lower.includes('fetch failed') ||
+    lower.includes('hostname could not be found') ||
+    lower.includes('could not connect to the server') ||
+    lower.includes('the internet connection appears to be offline')
+  ) {
     return 'Check your connection, then try again.';
   }
   if (lower.includes('null character')) {
     return 'Could not publish that. Try editing the text and send it again.';
+  }
+  if (lower.includes('ambiguous') && lower.includes('tag')) {
+    return 'Could not publish that hashtag right now. Remove #tags and try again, or ask an admin to apply the latest database fix.';
   }
   if (lower.includes('cannot message this account') || lower.includes('you cannot message')) {
     return 'You can’t message this account.';
@@ -102,6 +113,9 @@ export function isTimeoutError(error: unknown) {
     code === 'timeout' ||
     code === 'etimedout' ||
     code === 'econnaborted' ||
+    code === 'enotfound' ||
+    code === 'econnrefused' ||
+    code === 'eai_again' ||
     code === 'und_err_connect_timeout'
   ) {
     return true;
@@ -113,6 +127,13 @@ export function isTimeoutError(error: unknown) {
     raw.includes('aborted') ||
     raw.includes('abort') ||
     raw.includes('network request failed') ||
-    raw.includes('failed to fetch')
+    raw.includes('failed to fetch') ||
+    raw.includes('fetch failed') ||
+    raw.includes('hostname could not be found') ||
+    raw.includes('could not connect to the server') ||
+    raw.includes('the internet connection appears to be offline') ||
+    raw.includes('getaddrinfo') ||
+    raw.includes('enotfound') ||
+    raw.includes('network connection was lost')
   );
 }

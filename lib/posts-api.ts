@@ -91,7 +91,12 @@ async function fetchFeedFromTable(limit: number, viewerId: string | null) {
   }
 }
 
-export async function fetchFeedPage(tab: FeedTab, cursor: FeedCursor = null, limit = LIVE_FEED_PAGE_SIZE) {
+export async function fetchFeedPage(
+  tab: FeedTab,
+  cursor: FeedCursor = null,
+  limit = LIVE_FEED_PAGE_SIZE,
+  options?: { bypassCache?: boolean },
+) {
   if (!isSupabaseConfigured) return emptyFeedPage(cursor);
   const done = startTimer();
   const rpcTab = tab === 'for-you' ? 'for_you' : tab;
@@ -129,7 +134,7 @@ export async function fetchFeedPage(tab: FeedTab, cursor: FeedCursor = null, lim
 
   if (viewerId) {
     const key = feedCacheKey(viewerId, rpcTab, cursor, limit);
-    return withCache(key, CACHE_TTL_SEC.feed, loadFeed);
+    return withCache(key, CACHE_TTL_SEC.feed, loadFeed, { bypass: options?.bypassCache });
   }
   return loadFeed();
 }

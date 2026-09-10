@@ -5,7 +5,10 @@ import { decodeFileMessageBody, decodeVoiceMessageBody } from '@/lib/chat-media'
 import { parseCallMessage } from '@/lib/live-call';
 import { timeAgo } from '@/lib/post-id';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
+import type {
+  RealtimeChannel,
+  RealtimePostgresChangesPayload,
+} from '@supabase/supabase-js';
 import { AppState } from 'react-native';
 
 /** Socket drops (background, Fast Refresh) are expected; do not report them. */
@@ -14,7 +17,7 @@ export function onRealtimeStatus(label: string) {
     if (status !== 'CHANNEL_ERROR' && status !== 'TIMED_OUT') return;
     const detail = err instanceof Error && err.message ? err.message : '';
     const soft =
-      /heartbeat|timeout|closed|disconnected|network|aborted/i.test(detail) ||
+      /heartbeat|timeout|closed|disconnected|network|aborted|mismatch|cannot add/i.test(detail) ||
       status === 'TIMED_OUT' ||
       AppState.currentState !== 'active';
     // Soft drops reconnect on their own — avoid flooding Metro with every channel.
@@ -23,6 +26,42 @@ export function onRealtimeStatus(label: string) {
       console.warn(`[realtime] ${label} ${status}${detail ? `: ${detail}` : ''}`);
     }
   };
+}
+
+/**
+ * supabase-js reuses channels by topic. Calling `.on('postgres_changes'|'presence')`
+ * after `subscribe()` throws: "cannot add … callbacks … after subscribe()".
+ * Use a unique topic for postgres_changes so React remounts never hit a joined channel.
+ */
+export function openRealtimeChannel(
+  baseTopic: string,
+  params?: Parameters<typeof supabase.channel>[1],
+): RealtimeChannel {
+  const topic = `${baseTopic}:${Math.random().toString(36).slice(2, 10)}`;
+  return supabase.channel(topic, params);
+}
+
+/**
+ * Shared-topic channel (presence). Evict any prior instance first so remounts
+ * can safely bind listeners again.
+ */
+export function openSharedRealtimeChannel(
+  topic: string,
+  params?: Parameters<typeof supabase.channel>[1],
+): RealtimeChannel {
+  const full = topic.startsWith('realtime:') ? topic : `realtime:${topic}`;
+  for (const channel of [...supabase.getChannels()]) {
+    if (channel.topic !== full) continue;
+    try {
+      // Sync-evict so channel() does not return a still-joined instance.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (supabase.realtime as any)._remove?.(channel);
+    } catch {
+      // ignore
+    }
+    void supabase.removeChannel(channel);
+  }
+  return supabase.channel(topic, params);
 }
 
 /**
@@ -54,6 +93,7 @@ export const realtimeChannels = {
   post: (postId: string) => `wg:post:${postId}`,
 } as const;
 
+
 type DbNotification = {
   id?: string;
   recipient_id?: string;
@@ -69,20 +109,24 @@ type DbNotification = {
 function mapKind(kind: string | undefined): NotificationKind | null {
   switch (kind) {
     case 'like':
-      return 'like';
-    case 'follow':
-      return 'follow';
+    case 'comment':
     case 'reply':
-      return 'reply';
     case 'mention':
-      return 'mention';
+    case 'follow':
+    case 'friend_request':
+    case 'friend_accept':
+    case 'post':
+    case 'story':
+    case 'message':
+    case 'trending':
+      return kind;
     case 'repost':
     case 'quote':
       return 'post';
-    case 'message':
-      return 'message';
     case 'report':
       return 'trending';
+    case 'call':
+      return null;
     default:
       return null;
   }
@@ -102,8 +146,7 @@ type NotificationHandlers = {
 
 export function subscribeNotificationBell(userId: string, handlers: NotificationHandlers) {
   if (!isSupabaseConfigured || !userId) return () => undefined;
-  const channel: RealtimeChannel = supabase
-    .channel(realtimeChannels.notifications(userId))
+  const channel: RealtimeChannel = openRealtimeChannel(realtimeChannels.notifications(userId))
     .on(
       'postgres_changes',
       {
@@ -147,6 +190,40 @@ export function dbNotificationToApp(row: DbNotification | Record<string, unknown
       ? record.conversation_id
       : undefined;
   const messageId = typeof row.message_id === 'string' && row.message_id ? row.message_id : undefined;
+  const requestId =
+    typeof record.request_id === 'string' && record.request_id
+      ? record.request_id
+      : typeof (record.payload as { request_id?: string } | undefined)?.request_id === 'string'
+        ? (record.payload as { request_id: string }).request_id
+        : undefined;
+  const payload =
+    record.payload && typeof record.payload === 'object'
+      ? (record.payload as Record<string, unknown>)
+      : null;
+  const commentId =
+    typeof record.comment_id === 'string'
+      ? record.comment_id
+      : typeof payload?.comment_id === 'string'
+        ? payload.comment_id
+        : undefined;
+  const parentCommentId =
+    typeof record.parent_comment_id === 'string'
+      ? record.parent_comment_id
+      : typeof payload?.parent_comment_id === 'string'
+        ? payload.parent_comment_id
+        : undefined;
+  const replyId =
+    typeof record.reply_id === 'string'
+      ? record.reply_id
+      : typeof payload?.reply_id === 'string'
+        ? payload.reply_id
+        : undefined;
+  const rootPostId =
+    typeof record.root_post_id === 'string'
+      ? record.root_post_id
+      : typeof payload?.root_post_id === 'string'
+        ? payload.root_post_id
+        : undefined;
   return {
     id: row.id,
     kind,
@@ -157,10 +234,15 @@ export function dbNotificationToApp(row: DbNotification | Record<string, unknown
     actorVerified: record.actor_verified === true,
     time: timeAgo(typeof created === 'string' ? created : null) || 'Now',
     unread: !row.read_at,
-    postId: typeof row.post_id === 'string' ? row.post_id : undefined,
-    // Prefer conversation id; never treat message id as a chat thread id.
+    postId: rootPostId ?? (typeof row.post_id === 'string' ? row.post_id : undefined),
+    commentId,
+    parentCommentId,
+    replyId:
+      replyId ??
+      (rootPostId && kind === 'reply' && typeof row.post_id === 'string' ? row.post_id : undefined),
     chatId: conversationId,
     messageId,
+    requestId,
   };
 }
 

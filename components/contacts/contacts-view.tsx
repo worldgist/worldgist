@@ -232,7 +232,7 @@ export function ContactsView() {
           onBlur={() => {
             if (!query.trim()) setFindFocused(false);
           }}
-          placeholder="Username, email, or phone"
+          placeholder="Name or username"
           placeholderTextColor={AuthColors.lightMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -252,7 +252,7 @@ export function ContactsView() {
       </View>
 
       {findFocused || q ? (
-        <Text style={styles.findHint}>{findPeopleHint(findKind)}</Text>
+        <Text style={styles.findHint}>{findPeopleHint(findKind, q)}</Text>
       ) : null}
 
       <SectionList
@@ -306,7 +306,7 @@ export function ContactsView() {
 
               {q && !searchLoading && !searchHits.length && q.length >= 2 ? (
                 <Text style={styles.noFind}>
-                  No Worldgist account matches that username, email, or phone.
+                  No Worldgist account matches that name or username.
                 </Text>
               ) : null}
 
@@ -335,7 +335,7 @@ export function ContactsView() {
               </Text>
               <Text style={styles.emptyCopy}>
                 {q
-                  ? 'Try a username, email, or phone number to find people on Worldgist.'
+                  ? 'Try a full name or username to find people on Worldgist.'
                   : 'Add people from search or start a chat — they will appear here, sorted A–Z.'}
               </Text>
               {!q ? (

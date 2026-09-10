@@ -21,7 +21,9 @@ export function NotificationSettingsSheet({ visible, onClose }: NotificationSett
           onPress={() => {}}>
           <View style={styles.handle} />
           <Text style={styles.title}>Notification settings</Text>
-          <Text style={styles.subtitle}>Choose what shows in your bell. Push alerts use the same events when this device is allowed.</Text>
+          <Text style={styles.subtitle}>
+            Messages control chat push banners. Other toggles filter your notification bell.
+          </Text>
           {NOTIFICATION_PREFS.map((item) => (
             <View key={item.key} style={styles.row}>
               <View style={styles.copy}>

@@ -1,4 +1,4 @@
-import { XColors } from '@/constants/x-ui';
+import { AuthColors } from '@/constants/auth';
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -6,26 +6,37 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 type ProfileActionButtonProps = {
   label: string;
   onPress: () => void;
-  active?: boolean;
+  primary?: boolean;
+  icon?: keyof typeof Ionicons.glyphMap;
+  disabled?: boolean;
   accessibilityLabel?: string;
 };
 
 export function ProfileActionButton({
   label,
   onPress,
-  active,
+  primary,
+  icon,
+  disabled,
   accessibilityLabel,
 }: ProfileActionButtonProps) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled}
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [
-        styles.pill,
-        active && styles.pillActive,
-        pressed && styles.pressed,
+        styles.btn,
+        primary ? styles.btnPrimary : styles.btnSecondary,
+        disabled && styles.btnDisabled,
+        pressed && !disabled && styles.pressed,
       ]}>
-      <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
+      {icon ? (
+        <Ionicons name={icon} size={16} color={primary ? AuthColors.white : AuthColors.lightText} />
+      ) : null}
+      <Text style={[styles.btnText, primary ? styles.btnTextPrimary : styles.btnTextSecondary]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -42,7 +53,7 @@ export function ProfileIconButton({ icon, onPress, accessibilityLabel }: Profile
       onPress={onPress}
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
-      <Ionicons name={icon} size={18} color={XColors.text} />
+      <Ionicons name={icon} size={18} color={AuthColors.lightText} />
     </Pressable>
   );
 }
@@ -59,43 +70,49 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
     gap: 8,
-    flex: 1,
-    paddingBottom: 8,
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 12,
   },
-  pill: {
+  btn: {
+    flex: 1,
     height: 36,
-    paddingHorizontal: 16,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: XColors.borderStrong,
-    backgroundColor: XColors.background,
+    borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
   },
-  pillActive: {
-    backgroundColor: XColors.background,
+  btnPrimary: {
+    backgroundColor: AuthColors.primary,
   },
-  pillText: {
+  btnSecondary: {
+    backgroundColor: '#E4E6EB',
+  },
+  btnDisabled: {
+    opacity: 0.5,
+  },
+  btnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: XColors.text,
   },
-  pillTextActive: {
-    color: XColors.text,
+  btnTextPrimary: {
+    color: AuthColors.white,
+  },
+  btnTextSecondary: {
+    color: AuthColors.lightText,
   },
   iconBtn: {
     width: 36,
     height: 36,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: XColors.borderStrong,
-    backgroundColor: XColors.background,
+    borderRadius: 8,
+    backgroundColor: '#E4E6EB',
     alignItems: 'center',
     justifyContent: 'center',
   },
   pressed: {
-    opacity: 0.82,
+    opacity: 0.88,
   },
 });

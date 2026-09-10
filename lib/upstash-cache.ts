@@ -75,7 +75,8 @@ export function newsListKey(kind: string, page: number) {
 }
 
 export function notificationsUnreadKey(userId: string) {
-  return `notifications:unread:${userId}`;
+  // Must stay under authorizeCacheKey: notifications:unread:${userId}...
+  return `notifications:unread:${userId}:fb`;
 }
 
 function commentsPageFromCursor(cursor: string | null) {
@@ -144,12 +145,17 @@ export async function withCache<T>(
   key: string,
   ttlSec: number,
   loader: () => Promise<T>,
+  options?: { bypass?: boolean },
 ): Promise<T> {
-  const hit = await cacheGet<T>(key);
-  if (hit !== null) return hit;
+  if (!options?.bypass) {
+    const hit = await cacheGet<T>(key);
+    if (hit !== null) return hit;
 
-  const pending = inflight.get(key);
-  if (pending) return pending as Promise<T>;
+    const pending = inflight.get(key);
+    if (pending) return pending as Promise<T>;
+  } else {
+    inflight.delete(key);
+  }
 
   const promise = (async () => {
     try {
@@ -161,7 +167,7 @@ export async function withCache<T>(
     }
   })();
 
-  inflight.set(key, promise);
+  if (!options?.bypass) inflight.set(key, promise);
   return promise;
 }
 

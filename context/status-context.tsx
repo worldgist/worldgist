@@ -12,7 +12,7 @@ import { useProfile } from '@/context/profile-context';
 import { mediaDurationSeconds } from '@/lib/media-format';
 import { pickFromLibrary } from '@/lib/pick-media';
 import type { StatusMediaDraft } from '@/components/chat/status-media-preview';
-import { onRealtimeStatus, realtimeChannels } from '@/lib/realtime';
+import { onRealtimeStatus, openRealtimeChannel, realtimeChannels } from '@/lib/realtime';
 import {
   createLiveStatus,
   fetchStatusFeed,
@@ -136,8 +136,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
       setSeen(isSupabaseConfigured ? new Set() : SEED_SEEN);
       return;
     }
-    const channel = supabase
-      .channel(realtimeChannels.status(user.id))
+    const channel = openRealtimeChannel(realtimeChannels.status(user.id))
       .on(
         'postgres_changes',
         {
@@ -161,8 +160,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
-    const channel = supabase
-      .channel(`${realtimeChannels.status(user.id)}:views`)
+    const channel = openRealtimeChannel(`${realtimeChannels.status(user.id)}:views`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'status_views' },
@@ -189,8 +187,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
-    const channel = supabase
-      .channel(`${realtimeChannels.status(user.id)}:likes`)
+    const channel = openRealtimeChannel(`${realtimeChannels.status(user.id)}:likes`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'status_likes' },

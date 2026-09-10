@@ -1,18 +1,18 @@
 import { AuthColors } from '@/constants/auth';
 
-/** WhatsApp-style status layout with brand purple rings. */
+/** Facebook-style stories chrome with brand purple rings. */
 export const StatusUi = {
   unseen: AuthColors.primary,
-  seen: '#C5C5C5',
+  seen: '#BCC0C4',
   mineRing: AuthColors.primary,
-  add: AuthColors.primary,
-  header: AuthColors.primaryDark,
-  headerIcon: AuthColors.lightMuted,
+  add: '#1877F2',
+  header: '#050505',
+  headerIcon: '#050505',
   text: AuthColors.lightText,
-  muted: AuthColors.lightMuted,
-  fill: AuthColors.lightFill,
-  card: AuthColors.lightCard,
-  border: AuthColors.lightBorder,
+  muted: '#65676B',
+  fill: '#F0F2F5',
+  card: AuthColors.white,
+  border: '#E4E6EB',
   ringWidth: 2.5,
   avatarSize: 58,
   cardWidth: 78,
@@ -20,10 +20,10 @@ export const StatusUi = {
     AuthColors.primary,
     AuthColors.primaryDark,
     '#111827',
-    '#4C1D95',
-    '#5B21B6',
-    '#1D4ED8',
+    '#1877F2',
     '#0F766E',
     '#BE123C',
+    '#B45309',
+    '#4B5563',
   ] as const,
 } as const;

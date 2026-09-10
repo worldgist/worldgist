@@ -128,10 +128,14 @@ export function mapPostCard(card: PostCardJson, viewerId?: string | null): NewsP
   return mapped;
 }
 
-export function commentFromPost(post: NewsPost) {
+export function commentFromPost(post: NewsPost, threadPostId?: string) {
+  const replyTo = post.replyToId ?? undefined;
+  const rootId = threadPostId ?? replyTo ?? '';
+  const nestedUnderComment = Boolean(replyTo && rootId && replyTo !== rootId);
   return {
     id: post.id,
-    postId: post.replyToId ?? '',
+    postId: rootId,
+    parentId: nestedUnderComment ? replyTo : undefined,
     name: post.source,
     handle: post.handle,
     initials: post.initials,

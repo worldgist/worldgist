@@ -50,8 +50,14 @@ const expo = {
     ],
   },
   web: {
+    bundler: 'metro',
     output: 'single',
     favicon: './assets/images/logo.png',
+    name: 'Worldgist',
+    shortName: 'Worldgist',
+    description: 'Connect Share Belong',
+    themeColor: '#7B4DFF',
+    backgroundColor: '#ffffff',
   },
   plugins: [
     'expo-router',

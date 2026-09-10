@@ -1,9 +1,9 @@
+import { HomeStories } from '@/components/home/home-stories';
 import { StatusListRow } from '@/components/chat/status-list-row';
 import { BellButton } from '@/components/notifications/bell-button';
 import { AuthColors } from '@/constants/auth';
 import { STATUS_FEATURES_ENABLED } from '@/constants/features';
 import { type StatusItem, unseenUpdates } from '@/constants/chats';
-import { StatusUi } from '@/constants/status-ui';
 import { useProfile } from '@/context/profile-context';
 import { useStatus } from '@/context/status-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -46,6 +46,14 @@ export function StatusHomeView() {
     [q, viewed],
   );
 
+  const playQueue = useMemo(() => {
+    const others = [...recentList];
+    for (const item of viewedList) {
+      if (!others.some((row) => row.id === item.id)) others.push(item);
+    }
+    return [...(mine.updates.length ? [mine] : []), ...others];
+  }, [mine, recentList, viewedList]);
+
   function playFrom(list: StatusItem[], startId?: string) {
     const ready = list.filter((item) => item.updates.length > 0);
     if (!ready.length) return;
@@ -63,27 +71,29 @@ export function StatusHomeView() {
     openStatus(ready, startId, startUpdateIndex);
   }
 
+  const myViews = mine.updates.reduce((sum, update) => sum + (update.viewCount ?? 0), 0);
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.header}>
-        <Text style={styles.title}>Status</Text>
+        <Text style={styles.title}>Stories</Text>
         <View style={styles.headerActions}>
           <BellButton />
-          <Pressable onPress={openCreate} hitSlop={8} style={styles.headerBtn} accessibilityLabel="New status">
-            <Ionicons name="camera-outline" size={24} color={StatusUi.headerIcon} />
+          <Pressable onPress={openCreate} hitSlop={8} style={styles.headerBtn} accessibilityLabel="Create story">
+            <Ionicons name="add-circle-outline" size={26} color="#050505" />
           </Pressable>
           <Pressable onPress={() => router.push('/settings')} hitSlop={8} style={styles.headerBtn}>
-            <Ionicons name="ellipsis-vertical" size={22} color={StatusUi.headerIcon} />
+            <Ionicons name="settings-outline" size={22} color="#050505" />
           </Pressable>
         </View>
       </View>
 
       <View style={styles.searchWrap}>
-        <Ionicons name="search" size={18} color={AuthColors.lightMuted} />
+        <Ionicons name="search" size={18} color="#65676B" />
         <TextInput
-          placeholder="Search status"
-          placeholderTextColor={AuthColors.lightMuted}
+          placeholder="Search stories"
+          placeholderTextColor="#65676B"
           value={query}
           onChangeText={setQuery}
           style={styles.searchInput}
@@ -91,60 +101,91 @@ export function StatusHomeView() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        <StatusListRow
-          item={{ ...mine, name: profile.name, initials: profile.initials, color: profile.color }}
-          seen={seen}
-          avatarUri={profile.avatarUri}
-          onPress={() => {
-            if (mine.updates.length) openStatus([mine], mine.id);
-            else openCreate();
-          }}
-          onAdd={openCreate}
-          onViewers={mine.updates.length ? () => openViewers(mine.updates[0]?.id) : undefined}
-          showDivider
-        />
+        {!q ? <HomeStories /> : null}
+
+        <View style={styles.card}>
+          <StatusListRow
+            item={{ ...mine, name: profile.name, initials: profile.initials, color: profile.color }}
+            seen={seen}
+            avatarUri={profile.avatarUri}
+            onPress={() => {
+              if (mine.updates.length) openStatus(playQueue.length ? playQueue : [mine], mine.id);
+              else openCreate();
+            }}
+            onAdd={openCreate}
+            onViewers={
+              mine.updates.length
+                ? () => openViewers(mine.updates[mine.updates.length - 1]?.id)
+                : undefined
+            }
+            showDivider={false}
+          />
+          {mine.updates.length ? (
+            <Pressable
+              style={styles.viewsRow}
+              onPress={() => openViewers(mine.updates[mine.updates.length - 1]?.id)}
+              accessibilityLabel="See story viewers">
+              <Ionicons name="eye-outline" size={18} color="#65676B" />
+              <Text style={styles.viewsText}>
+                {myViews > 0 ? `${myViews} views on your story` : 'See who viewed your story'}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color="#BCC0C4" />
+            </Pressable>
+          ) : null}
+        </View>
 
         {recentList.length ? (
-          <View style={styles.group}>
-            <View style={styles.groupHead}>
-              <Text style={styles.groupTitle}>Recent updates</Text>
+          <View style={styles.section}>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>New</Text>
               <Pressable onPress={() => playFrom(recentList)}>
-                <Text style={styles.groupAction}>Watch all</Text>
+                <Text style={styles.sectionAction}>Play all</Text>
               </Pressable>
             </View>
-            {recentList.map((item, index) => (
-              <StatusListRow
-                key={item.id}
-                item={item}
-                seen={seen}
-                avatarUri={item.avatarUri}
-                onPress={() => playFrom(recentList, item.id)}
-                showDivider={index < recentList.length - 1}
-              />
-            ))}
+            <View style={styles.card}>
+              {recentList.map((item, index) => (
+                <StatusListRow
+                  key={item.id}
+                  item={item}
+                  seen={seen}
+                  avatarUri={item.avatarUri}
+                  onPress={() => playFrom(playQueue.length ? playQueue : recentList, item.id)}
+                  showDivider={index < recentList.length - 1}
+                />
+              ))}
+            </View>
           </View>
-        ) : (
-          <Text style={styles.empty}>No recent updates{q ? ' match that search' : ''}.</Text>
-        )}
+        ) : null}
 
         {viewedList.length ? (
-          <View style={styles.group}>
-            <View style={styles.groupHead}>
-              <Text style={styles.groupTitle}>Viewed updates</Text>
-              <Pressable onPress={() => playFrom(viewedList)}>
-                <Text style={styles.groupAction}>Watch all</Text>
-              </Pressable>
+          <View style={styles.section}>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>Seen</Text>
             </View>
-            {viewedList.map((item, index) => (
-              <StatusListRow
-                key={item.id}
-                item={item}
-                seen={seen}
-                avatarUri={item.avatarUri}
-                onPress={() => playFrom(viewedList, item.id)}
-                showDivider={index < viewedList.length - 1}
-              />
-            ))}
+            <View style={styles.card}>
+              {viewedList.map((item, index) => (
+                <StatusListRow
+                  key={item.id}
+                  item={item}
+                  seen={seen}
+                  avatarUri={item.avatarUri}
+                  onPress={() => playFrom(playQueue.length ? playQueue : viewedList, item.id)}
+                  showDivider={index < viewedList.length - 1}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {!recentList.length && !viewedList.length && !mine.updates.length ? (
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyTitle}>No stories yet</Text>
+            <Text style={styles.empty}>
+              Create a story or wait for friends to share theirs. Stories disappear after 24 hours.
+            </Text>
+            <Pressable style={styles.emptyBtn} onPress={openCreate}>
+              <Text style={styles.emptyBtnText}>Create story</Text>
+            </Pressable>
           </View>
         ) : null}
       </ScrollView>
@@ -155,7 +196,7 @@ export function StatusHomeView() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: AuthColors.white,
+    backgroundColor: '#F0F2F5',
   },
   header: {
     flexDirection: 'row',
@@ -168,12 +209,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 28,
     fontWeight: '800',
-    color: AuthColors.lightText,
+    color: '#050505',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 2,
   },
   headerBtn: {
     width: 40,
@@ -183,13 +224,14 @@ const styles = StyleSheet.create({
   },
   searchWrap: {
     marginHorizontal: 16,
-    marginBottom: 6,
+    marginTop: 8,
+    marginBottom: 8,
     height: 40,
-    borderRadius: 10,
-    backgroundColor: AuthColors.lightFill,
+    borderRadius: 20,
+    backgroundColor: '#E4E6EB',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     gap: 8,
   },
   searchInput: {
@@ -199,32 +241,81 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   scroll: {
-    paddingBottom: 28,
+    paddingBottom: 32,
   },
-  group: {
-    marginTop: 10,
+  card: {
+    marginHorizontal: 12,
+    marginTop: 8,
+    backgroundColor: AuthColors.white,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
-  groupHead: {
+  viewsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingTop: 4,
+    paddingBottom: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E4E6EB',
+  },
+  viewsText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#65676B',
+  },
+  section: {
+    marginTop: 14,
+  },
+  sectionHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingBottom: 2,
+    paddingBottom: 6,
   },
-  groupTitle: {
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#050505',
+  },
+  sectionAction: {
     fontSize: 15,
     fontWeight: '700',
     color: AuthColors.primary,
   },
-  groupAction: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: AuthColors.primary,
+  emptyWrap: {
+    marginTop: 40,
+    paddingHorizontal: 28,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: AuthColors.lightText,
   },
   empty: {
-    paddingHorizontal: 16,
-    paddingVertical: 20,
-    color: AuthColors.lightMuted,
+    textAlign: 'center',
+    color: '#65676B',
     fontSize: 14,
+    lineHeight: 20,
+  },
+  emptyBtn: {
+    marginTop: 10,
+    height: 40,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    backgroundColor: AuthColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBtnText: {
+    color: AuthColors.white,
+    fontWeight: '700',
+    fontSize: 15,
   },
 });

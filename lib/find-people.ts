@@ -6,7 +6,7 @@ import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { handleFromProfile } from '@/lib/profile-format';
 import { logError } from '@/lib/log';
 
-export type FindPeopleMatchBy = 'username' | 'email' | 'phone' | 'name';
+export type FindPeopleMatchBy = 'username' | 'name';
 
 export type FindPeopleHit = UserSearchHit & {
   matchedBy?: FindPeopleMatchBy;
@@ -24,43 +24,29 @@ type FindPeopleRpcHit = {
   matched_by?: string | null;
 };
 
-export type FindPeopleKind = 'username' | 'email' | 'phone' | 'name';
+export type FindPeopleKind = 'username' | 'name';
 
+/** True when the query looks like an email or phone — not used for people search. */
+export function isContactIdentifierQuery(raw: string): boolean {
+  const value = raw.trim();
+  if (value.includes('@') && /@[^@\s]+\.[^@\s]+/.test(value)) return true;
+  const digits = value.replace(/\D/g, '');
+  const nonPhoneChars = value.replace(/[\d+\-\s().]/g, '');
+  return digits.length >= 7 && nonPhoneChars.length === 0;
+}
+
+/** Facebook-style: classify as username (@handle / handle-like) or full name. */
 export function classifyFindQuery(raw: string): FindPeopleKind | null {
   const value = raw.trim();
   if (value.length < 2) return null;
-
-  if (value.includes('@') && /@[^@\s]+\.[^@\s]+/.test(value)) {
-    return 'email';
-  }
-
-  const digits = value.replace(/\D/g, '');
-  const nonPhoneChars = value.replace(/[\d+\-\s().]/g, '');
-  if (digits.length >= 7 && nonPhoneChars.length === 0) {
-    return 'phone';
-  }
+  // Do not treat email/phone as searchable people queries.
+  if (isContactIdentifierQuery(value)) return null;
 
   if (value.startsWith('@') || /^[a-z0-9._]{2,}$/i.test(value.replace(/^@+/, ''))) {
     return 'username';
   }
 
   return 'name';
-}
-
-function phoneDigits(value: string) {
-  return value.replace(/\D/g, '');
-}
-
-function seedContactFields(account: PublicAccount) {
-  const username = account.handle.replace(/^@/, '').toLowerCase();
-  const email = `${username}@worldgist.com`;
-  // Deterministic demo phone so offline find-by-phone still works.
-  let hash = 0;
-  for (let i = 0; i < account.id.length; i += 1) {
-    hash = (hash * 31 + account.id.charCodeAt(i)) >>> 0;
-  }
-  const phone = `23480${String(10000000 + (hash % 89999999))}`;
-  return { username, email, phone };
 }
 
 function accountToHit(account: PublicAccount, matchedBy: FindPeopleMatchBy): FindPeopleHit {
@@ -111,9 +97,7 @@ function mapRpcHits(rows: FindPeopleRpcHit[]): FindPeopleHit[] {
       const account = userHitToAccount(row);
       const matched = (row.matched_by ?? '').toLowerCase();
       const matchedBy: FindPeopleMatchBy | undefined =
-        matched === 'email' || matched === 'phone' || matched === 'username' || matched === 'name'
-          ? matched
-          : undefined;
+        matched === 'username' || matched === 'name' ? matched : undefined;
       return {
         kind: 'user' as const,
         id: row.id,
@@ -133,26 +117,21 @@ function mapRpcHits(rows: FindPeopleRpcHit[]): FindPeopleHit[] {
 function seedFindPeople(query: string, limit: number): FindPeopleHit[] {
   const kind = classifyFindQuery(query);
   if (!kind) return [];
-  const q = query.trim().toLowerCase();
-  const digits = phoneDigits(query);
+  const q = query.trim().toLowerCase().replace(/^@+/, '');
   const username = cleanUsername(query);
   const hits: FindPeopleHit[] = [];
 
   for (const account of PUBLIC_ACCOUNTS) {
     if (account.id === 'me') continue;
-    const fields = seedContactFields(account);
+    const handle = account.handle.replace(/^@/, '').toLowerCase();
+    const name = account.name.toLowerCase();
 
-    if (kind === 'email' && fields.email === q) {
-      hits.push(accountToHit(account, 'email'));
-    } else if (kind === 'phone' && fields.phone === digits) {
-      hits.push(accountToHit(account, 'phone'));
-    } else if (kind === 'username') {
-      if (fields.username === username || fields.username.startsWith(username)) {
-        hits.push(accountToHit(account, fields.username === username ? 'username' : 'name'));
+    if (kind === 'username') {
+      if (handle === username || handle.startsWith(username)) {
+        hits.push(accountToHit(account, 'username'));
       }
-    } else if (kind === 'name') {
-      const hay = `${account.name} ${account.handle}`.toLowerCase();
-      if (hay.includes(q)) hits.push(accountToHit(account, 'name'));
+    } else if (name.includes(q) || handle.includes(q)) {
+      hits.push(accountToHit(account, name.includes(q) ? 'name' : 'username'));
     }
 
     if (hits.length >= limit) break;
@@ -161,65 +140,40 @@ function seedFindPeople(query: string, limit: number): FindPeopleHit[] {
   return hits;
 }
 
-async function legacyExactFind(query: string, limit: number): Promise<FindPeopleHit[]> {
-  const kind = classifyFindQuery(query);
-  if (!kind || kind === 'name') {
-    const needle = cleanUsername(query) || query.trim().toLowerCase();
-    if (needle.length < 2) return [];
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, display_name, full_name, bio, avatar_url, verified, followers_count')
-      .or(`username.ilike.${needle}%,display_name.ilike.%${needle}%,full_name.ilike.%${needle}%`)
-      .limit(limit);
-    if (error) {
-      logError('database', error, { action: 'find_people_fallback' });
-      return [];
-    }
-    return mapRpcHits(
-      (data ?? []).map((row) => ({
+async function legacyNameUsernameFind(query: string, limit: number): Promise<FindPeopleHit[]> {
+  const needle = cleanUsername(query) || query.trim().toLowerCase().replace(/^@+/, '');
+  if (needle.length < 2) return [];
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, username, display_name, full_name, bio, avatar_url, verified, followers_count')
+    .or(
+      `username.ilike.${needle}%,username.ilike.${needle},display_name.ilike.%${needle}%,full_name.ilike.%${needle}%`,
+    )
+    .limit(limit);
+
+  if (error) {
+    logError('database', error, { action: 'find_people_fallback' });
+    return [];
+  }
+
+  return mapRpcHits(
+    (data ?? []).map((row) => {
+      const username = (row.username as string) ?? null;
+      const exact = username && username.toLowerCase() === needle;
+      return {
         id: String(row.id),
         name: String(row.display_name || row.full_name || row.username || 'Worldgist'),
-        handle: row.username ? `@${row.username}` : '@worldgist',
-        username: (row.username as string) ?? null,
+        handle: username ? `@${username}` : '@worldgist',
+        username,
         bio: (row.bio as string) ?? null,
         avatar: (row.avatar_url as string) ?? null,
         verified: Boolean(row.verified),
         followers: Number(row.followers_count ?? 0),
-        matched_by: 'name',
-      })),
-    );
-  }
-
-  // Email/phone cannot be selected from profiles by clients (column revoke).
-  // Without find_people RPC, fall back to username search only.
-  if (kind === 'username') {
-    const username = cleanUsername(query);
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, display_name, full_name, bio, avatar_url, verified, followers_count')
-      .ilike('username', `${username}%`)
-      .limit(limit);
-    if (error) {
-      logError('database', error, { action: 'find_people_username_fallback' });
-      return [];
-    }
-    return mapRpcHits(
-      (data ?? []).map((row) => ({
-        id: String(row.id),
-        name: String(row.display_name || row.full_name || row.username || 'Worldgist'),
-        handle: row.username ? `@${row.username}` : '@worldgist',
-        username: (row.username as string) ?? null,
-        bio: (row.bio as string) ?? null,
-        avatar: (row.avatar_url as string) ?? null,
-        verified: Boolean(row.verified),
-        followers: Number(row.followers_count ?? 0),
-        matched_by:
-          row.username && String(row.username).toLowerCase() === username ? 'username' : 'name',
-      })),
-    );
-  }
-
-  return [];
+        matched_by: exact || (username && username.toLowerCase().startsWith(needle)) ? 'username' : 'name',
+      };
+    }),
+  );
 }
 
 async function searchUsersFallback(query: string, limit: number): Promise<FindPeopleHit[]> {
@@ -234,10 +188,10 @@ async function searchUsersFallback(query: string, limit: number): Promise<FindPe
   return mapRpcHits(parseRpcHits(data));
 }
 
-/** Find Worldgist users by username, email, or phone. Never returns email/phone in the payload. */
+/** Find Worldgist users by full name or username only (Facebook-style). */
 export async function findPeople(query: string, limit = 24): Promise<FindPeopleHit[]> {
   const term = query.trim();
-  if (term.length < 2) return [];
+  if (term.length < 2 || isContactIdentifierQuery(term)) return [];
 
   const seed = seedFindPeople(term, limit);
 
@@ -253,17 +207,17 @@ export async function findPeople(query: string, limit = 24): Promise<FindPeopleH
   if (!error) {
     remote = mapRpcHits(parseRpcHits(data));
   } else if (isMissingRpc(error)) {
-    remote = await legacyExactFind(term, limit);
+    remote = await legacyNameUsernameFind(term, limit);
   } else {
     logError('api', error, { action: 'find_people' });
-    remote = await legacyExactFind(term, limit);
+    remote = await legacyNameUsernameFind(term, limit);
   }
 
   if (!remote.length) {
     remote = await searchUsersFallback(term, limit);
   }
   if (!remote.length) {
-    remote = await legacyExactFind(term, limit);
+    remote = await legacyNameUsernameFind(term, limit);
   }
 
   return mergeHits(remote, seed, limit);
@@ -277,17 +231,16 @@ function mergeHits(primary: FindPeopleHit[], secondary: FindPeopleHit[], limit: 
   return [...map.values()].slice(0, limit);
 }
 
-export function findPeopleHint(kind: FindPeopleKind | null) {
-  if (kind === 'email') return 'Searching by email';
-  if (kind === 'phone') return 'Searching by phone number';
+export function findPeopleHint(kind: FindPeopleKind | null, rawQuery?: string) {
+  if (rawQuery && isContactIdentifierQuery(rawQuery)) {
+    return 'Search by name or username — email and phone are not used';
+  }
   if (kind === 'username') return 'Searching by username';
   if (kind === 'name') return 'Searching by name';
-  return 'Search by username, email, or phone';
+  return 'Search by name or username';
 }
 
 export function matchedByLabel(matchedBy?: FindPeopleMatchBy) {
-  if (matchedBy === 'email') return 'Matched by email';
-  if (matchedBy === 'phone') return 'Matched by phone';
   if (matchedBy === 'username') return 'Matched by username';
   if (matchedBy === 'name') return 'Matched by name';
   return undefined;

@@ -1,7 +1,7 @@
 import { FeedImage } from '@/components/media/feed-image';
+import { AuthColors } from '@/constants/auth';
 import type { NewsPost } from '@/constants/news';
 import { filterProfileMedia, postMediaPreview } from '@/lib/post-media';
-import { XColors } from '@/constants/x-ui';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -45,19 +45,19 @@ export function ProfileMediaGrid({
   return (
     <View style={styles.wrap}>
       {compact ? null : (
-      <View style={styles.filters}>
-        {FILTERS.map((item) => {
-          const active = filter === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => setFilter(item.id)}
-              style={[styles.filterChip, active && styles.filterChipOn]}>
-              <Text style={[styles.filterText, active && styles.filterTextOn]}>{item.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+        <View style={styles.filters}>
+          {FILTERS.map((item) => {
+            const active = filter === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => setFilter(item.id)}
+                style={[styles.filterChip, active && styles.filterChipOn]}>
+                <Text style={[styles.filterText, active && styles.filterTextOn]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       )}
 
       {items.length ? (
@@ -82,7 +82,7 @@ export function ProfileMediaGrid({
                   <>
                     <View style={styles.videoDim} pointerEvents="none" />
                     <View style={styles.playBadge} pointerEvents="none">
-                      <Ionicons name="play" size={14} color={XColors.background} />
+                      <Ionicons name="play" size={14} color={AuthColors.white} />
                     </View>
                   </>
                 ) : null}
@@ -92,14 +92,18 @@ export function ProfileMediaGrid({
         </View>
       ) : (
         <Text style={styles.empty}>
-          {filter === 'photos' ? 'No photos yet.' : filter === 'videos' ? 'No videos yet.' : 'No media yet.'}
+          {filter === 'photos'
+            ? 'No photos yet.'
+            : filter === 'videos'
+              ? 'No videos yet.'
+              : 'No media yet.'}
         </Text>
       )}
 
       {hasMore && onLoadMore && !compact ? (
         <Pressable style={styles.loadMore} disabled={loadingMore} onPress={onLoadMore}>
           {loadingMore ? (
-            <ActivityIndicator color={XColors.textSecondary} />
+            <ActivityIndicator color={AuthColors.primary} />
           ) : (
             <Text style={styles.loadMoreText}>Show more</Text>
           )}
@@ -111,35 +115,30 @@ export function ProfileMediaGrid({
 
 const styles = StyleSheet.create({
   wrap: {
-    paddingTop: 2,
+    backgroundColor: AuthColors.white,
   },
   filters: {
     flexDirection: 'row',
     gap: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: XColors.border,
   },
   filterChip: {
     paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: XColors.borderStrong,
-    backgroundColor: XColors.background,
+    borderRadius: 18,
+    backgroundColor: '#E4E6EB',
   },
   filterChipOn: {
-    backgroundColor: XColors.text,
-    borderColor: XColors.text,
+    backgroundColor: AuthColors.primarySoft,
   },
   filterText: {
     fontSize: 14,
     fontWeight: '700',
-    color: XColors.text,
+    color: AuthColors.lightText,
   },
   filterTextOn: {
-    color: XColors.background,
+    color: AuthColors.primary,
   },
   grid: {
     flexDirection: 'row',
@@ -149,7 +148,7 @@ const styles = StyleSheet.create({
   cell: {
     width: '33.1%',
     aspectRatio: 1,
-    backgroundColor: XColors.border,
+    backgroundColor: '#E4E6EB',
     overflow: 'hidden',
   },
   thumb: {
@@ -157,8 +156,8 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   videoDim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 20, 25, 0.12)',
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0,0,0,0.12)',
   },
   playBadge: {
     position: 'absolute',
@@ -167,7 +166,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: 'rgba(15, 20, 25, 0.78)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 2,
@@ -179,11 +178,11 @@ const styles = StyleSheet.create({
   loadMoreText: {
     fontSize: 14,
     fontWeight: '700',
-    color: XColors.reply,
+    color: AuthColors.primary,
   },
   empty: {
     textAlign: 'center',
-    color: XColors.textSecondary,
+    color: '#65676B',
     fontSize: 15,
     lineHeight: 20,
     paddingHorizontal: 24,

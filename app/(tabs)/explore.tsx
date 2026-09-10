@@ -1,5 +1,5 @@
-import { ContactsView } from '@/components/contacts/contacts-view';
+import { FriendsView } from '@/components/friends/friends-view';
 
-export default function ContactsScreen() {
-  return <ContactsView />;
+export default function FriendsScreen() {
+  return <FriendsView />;
 }

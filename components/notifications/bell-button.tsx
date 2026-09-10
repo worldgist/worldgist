@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
-export function BellButton({ color }: { color?: string }) {
+export function BellButton({ color, compact }: { color?: string; compact?: boolean }) {
   const { unreadCount } = useNotifications();
   const iconColor = color ?? (unreadCount ? AuthColors.primary : AuthColors.lightText);
   const scale = useRef(new Animated.Value(1)).current;
@@ -26,15 +26,15 @@ export function BellButton({ color }: { color?: string }) {
   return (
     <Pressable
       hitSlop={8}
-      style={styles.iconBtn}
+      style={[styles.iconBtn, compact && styles.iconBtnCompact]}
       accessibilityLabel={
         unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'
       }
-      onPress={() => router.push('/notifications')}>
+      onPress={() => router.push('/(tabs)/notify')}>
       <Animated.View style={{ transform: [{ scale }] }}>
         <Ionicons
           name={unreadCount ? 'notifications' : 'notifications-outline'}
-          size={22}
+          size={compact ? 18 : 22}
           color={iconColor}
         />
         {unreadCount > 0 ? (
@@ -54,6 +54,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iconBtnCompact: {
+    width: 36,
+    height: 36,
+  },
   badge: {
     position: 'absolute',
     top: -2,
@@ -62,7 +66,7 @@ const styles = StyleSheet.create({
     height: 16,
     paddingHorizontal: 4,
     borderRadius: 8,
-    backgroundColor: AuthColors.primary,
+    backgroundColor: '#EF4444',
     borderWidth: 1.5,
     borderColor: AuthColors.white,
     alignItems: 'center',

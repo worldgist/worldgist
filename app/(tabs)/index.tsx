@@ -7,14 +7,14 @@ import { useCallLog } from '@/context/call-log-context';
 import { useChatCounts } from '@/context/chat-counts-context';
 import { useChatModeration } from '@/context/chat-moderation-context';
 import { useContactEdit } from '@/context/contact-edit-context';
-import { useStatus } from '@/context/status-context';
 import { useConversations } from '@/hooks/use-conversations';
 import { callToMessage } from '@/lib/call-format';
 import { markAllConversationsRead } from '@/lib/live-chat';
-import { chatThreadParams, openChatThread } from '@/lib/open-account';
+import { openChatThread } from '@/lib/open-account';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -26,7 +26,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -42,7 +41,6 @@ export default function ChatsScreen() {
   const { displayName } = useContactEdit();
   const { unreadFor, markAllRead, hydrateUnread } = useChatCounts();
   const { items: liveChats, loading, reload } = useConversations(Boolean(user));
-  const { openCreate } = useStatus();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
 
@@ -57,7 +55,9 @@ export default function ChatsScreen() {
   useEffect(() => {
     if (!isSupabaseConfigured || loading) return;
     hydrateUnread(
-      Object.fromEntries(liveChats.filter((chat) => (chat.unread ?? 0) > 0).map((chat) => [chat.id, chat.unread ?? 0])),
+      Object.fromEntries(
+        liveChats.filter((chat) => (chat.unread ?? 0) > 0).map((chat) => [chat.id, chat.unread ?? 0]),
+      ),
     );
   }, [hydrateUnread, liveChats, loading]);
 
@@ -78,45 +78,47 @@ export default function ChatsScreen() {
 
   const chats = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return source.filter((chat) => {
-      if (chat.isGroup || isDeleted(chat.id)) return false;
-      const unread = unreadFor(chat.id);
-      if (
-        filter === 'unread' &&
-        (unread <= 0 ||
-          isUserBlocked(chat.id, chat.peerUserId) ||
-          isMessageBlocked(chat.id, chat.peerUserId))
-      ) {
-        return false;
-      }
-      const live = liveCallForChat(chat.id);
-      const preview = live ? messagePreview(callToMessage(live)) : chat.preview;
-      const shownName = displayName(chat.name, chat.id, chat.peerUserId);
-      if (!q) return true;
-      return (
-        shownName.toLowerCase().includes(q) ||
-        chat.name.toLowerCase().includes(q) ||
-        preview.toLowerCase().includes(q) ||
-        chat.preview.toLowerCase().includes(q)
-      );
-    }).map((chat) => {
-      const live = liveCallForChat(chat.id);
-      const blockedUser = isUserBlocked(chat.id, chat.peerUserId);
-      const blockedMessages = isMessageBlocked(chat.id, chat.peerUserId);
-      if (live) {
-        return {
-          ...chat,
-          preview: messagePreview(callToMessage(live)),
-          time: live.time,
-          lastFromMe: live.type === 'outgoing',
-          hasPhoto: false,
-        };
-      }
-      if (blockedUser) return { ...chat, preview: 'You blocked this account', unread: undefined };
-      if (blockedMessages) return { ...chat, preview: 'Messages blocked', unread: undefined };
-      const unread = unreadFor(chat.id);
-      return { ...chat, unread: unread > 0 ? unread : undefined };
-    });
+    return source
+      .filter((chat) => {
+        if (chat.isGroup || isDeleted(chat.id)) return false;
+        const unread = unreadFor(chat.id);
+        if (
+          filter === 'unread' &&
+          (unread <= 0 ||
+            isUserBlocked(chat.id, chat.peerUserId) ||
+            isMessageBlocked(chat.id, chat.peerUserId))
+        ) {
+          return false;
+        }
+        const live = liveCallForChat(chat.id);
+        const preview = live ? messagePreview(callToMessage(live)) : chat.preview;
+        const shownName = displayName(chat.name, chat.id, chat.peerUserId);
+        if (!q) return true;
+        return (
+          shownName.toLowerCase().includes(q) ||
+          chat.name.toLowerCase().includes(q) ||
+          preview.toLowerCase().includes(q) ||
+          chat.preview.toLowerCase().includes(q)
+        );
+      })
+      .map((chat) => {
+        const live = liveCallForChat(chat.id);
+        const blockedUser = isUserBlocked(chat.id, chat.peerUserId);
+        const blockedMessages = isMessageBlocked(chat.id, chat.peerUserId);
+        if (live) {
+          return {
+            ...chat,
+            preview: messagePreview(callToMessage(live)),
+            time: live.time,
+            lastFromMe: live.type === 'outgoing',
+            hasPhoto: false,
+          };
+        }
+        if (blockedUser) return { ...chat, preview: 'You blocked this account', unread: undefined };
+        if (blockedMessages) return { ...chat, preview: 'Messages blocked', unread: undefined };
+        const unread = unreadFor(chat.id);
+        return { ...chat, unread: unread > 0 ? unread : undefined };
+      });
   }, [filter, isDeleted, isMessageBlocked, isUserBlocked, liveCallForChat, displayName, query, source, unreadFor]);
 
   return (
@@ -139,30 +141,30 @@ export default function ChatsScreen() {
                 <Pressable
                   hitSlop={8}
                   style={styles.iconBtn}
-                  onPress={openCreate}
-                  accessibilityLabel="Camera">
-                  <Ionicons name="camera-outline" size={24} color={AuthColors.lightText} />
-                </Pressable>
-                <Pressable
-                  hitSlop={8}
-                  style={styles.iconBtn}
                   onPress={() => {
                     if (visibleUnread > 0) {
                       markAllRead();
                       void markAllConversationsRead();
                     }
                   }}
-                  accessibilityLabel="More">
-                  <Ionicons name="ellipsis-vertical" size={20} color={AuthColors.lightText} />
+                  accessibilityLabel="More options">
+                  <Ionicons name="ellipsis-horizontal" size={20} color={AuthColors.lightText} />
+                </Pressable>
+                <Pressable
+                  hitSlop={8}
+                  style={styles.iconBtnFilled}
+                  onPress={() => router.push('/(tabs)/explore')}
+                  accessibilityLabel="New message">
+                  <Ionicons name="create-outline" size={20} color={AuthColors.lightText} />
                 </Pressable>
               </View>
             </View>
 
             <View style={styles.search}>
-              <Ionicons name="search" size={18} color={AuthColors.lightMuted} />
+              <Ionicons name="search" size={18} color={ChatUi.muted} />
               <TextInput
-                placeholder="Search"
-                placeholderTextColor={AuthColors.lightMuted}
+                placeholder="Search Messenger"
+                placeholderTextColor={ChatUi.muted}
                 value={query}
                 onChangeText={setQuery}
                 style={styles.searchInput}
@@ -182,7 +184,7 @@ export default function ChatsScreen() {
                     style={[styles.chip, active && styles.chipOn]}>
                     <Text style={[styles.chipText, active && styles.chipTextOn]}>
                       {item.id === 'unread' && visibleUnread > 0
-                        ? `Unread ${visibleUnread}`
+                        ? `Unread · ${visibleUnread}`
                         : item.label}
                     </Text>
                   </Pressable>
@@ -206,11 +208,17 @@ export default function ChatsScreen() {
         )}
         ListEmptyComponent={
           loading ? null : (
-            <Text style={styles.empty}>
-              {isSupabaseConfigured
-                ? 'No conversations yet. Message someone from their profile.'
-                : 'No chats match that search.'}
-            </Text>
+            <View style={styles.emptyBox}>
+              <View style={styles.emptyIcon}>
+                <Ionicons name="chatbubbles-outline" size={32} color={AuthColors.primary} />
+              </View>
+              <Text style={styles.emptyTitle}>No chats yet</Text>
+              <Text style={styles.empty}>
+                {isSupabaseConfigured
+                  ? 'Message someone from Friends or their profile.'
+                  : 'No chats match that search.'}
+              </Text>
+            </View>
           )
         }
         contentContainerStyle={styles.list}
@@ -218,8 +226,8 @@ export default function ChatsScreen() {
       <Pressable
         style={styles.fab}
         onPress={() => router.push('/(tabs)/explore')}
-        accessibilityLabel="New chat">
-        <Ionicons name="chatbubble" size={22} color={AuthColors.white} />
+        accessibilityLabel="New message">
+        <Ionicons name="pencil" size={22} color={AuthColors.white} />
       </Pressable>
     </SafeAreaView>
   );
@@ -232,75 +240,108 @@ const styles = StyleSheet.create({
   },
   list: {
     paddingBottom: 88,
+    flexGrow: 1,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 6,
+    paddingHorizontal: 12,
+    paddingTop: 4,
     paddingBottom: 8,
   },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   iconBtn: {
     width: 40,
     height: 40,
+    borderRadius: 20,
+    backgroundColor: ChatUi.press,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBtnFilled: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: ChatUi.press,
     alignItems: 'center',
     justifyContent: 'center',
   },
   search: {
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 8,
+    marginHorizontal: 12,
+    marginTop: 2,
+    marginBottom: 10,
     height: 40,
-    borderRadius: 10,
-    backgroundColor: AuthColors.lightFill,
+    borderRadius: 20,
+    backgroundColor: ChatUi.press,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 15,
     color: AuthColors.lightText,
     paddingVertical: 0,
   },
   pageTitle: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 28,
+    fontWeight: '800',
     color: AuthColors.lightText,
+    paddingLeft: 4,
   },
   tabs: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
+    paddingHorizontal: 12,
     paddingBottom: 8,
     gap: 8,
   },
   chip: {
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 18,
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: ChatUi.press,
   },
   chipOn: {
     backgroundColor: AuthColors.primarySoft,
   },
   chipText: {
     fontSize: 14,
-    fontWeight: '600',
-    color: AuthColors.lightMuted,
+    fontWeight: '700',
+    color: AuthColors.lightText,
   },
   chipTextOn: {
     color: AuthColors.primary,
   },
+  emptyBox: {
+    alignItems: 'center',
+    paddingHorizontal: 32,
+    paddingTop: 48,
+  },
+  emptyIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: AuthColors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: AuthColors.lightText,
+  },
   empty: {
+    marginTop: 8,
     textAlign: 'center',
-    color: AuthColors.lightMuted,
-    marginTop: 24,
+    color: ChatUi.muted,
+    fontSize: 14,
+    lineHeight: 20,
   },
   fab: {
     position: 'absolute',
@@ -308,7 +349,7 @@ const styles = StyleSheet.create({
     bottom: 18,
     width: 56,
     height: 56,
-    borderRadius: 16,
+    borderRadius: 28,
     backgroundColor: ChatUi.send,
     alignItems: 'center',
     justifyContent: 'center',

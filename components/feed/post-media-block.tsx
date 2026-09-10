@@ -26,9 +26,9 @@ export function PostMediaBlock({
     return (
       <FeedVideo
         uri={media.mediaUri}
-        poster={post.videoPoster || post.image}
+        poster={post.videoPoster || (post.image && post.image !== post.video ? post.image : undefined)}
         recyclingKey={`${recyclingKey}-v`}
-        style={[styles.media, variant === 'full' && styles.mediaFull]}
+        style={[styles.media, styles.video, variant === 'full' && styles.mediaFull]}
       />
     );
   }
@@ -55,8 +55,16 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: XColors.border,
   },
+  video: {
+    minHeight: 200,
+    maxHeight: 560,
+    aspectRatio: 16 / 9,
+  },
   mediaFull: {
-    maxHeight: 520,
+    maxHeight: 560,
     minHeight: 220,
+    borderRadius: 0,
+    borderWidth: 0,
+    marginTop: 0,
   },
 });

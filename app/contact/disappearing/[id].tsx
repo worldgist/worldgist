@@ -55,7 +55,7 @@ export default function DisappearingMessagesScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} hitSlop={10} style={styles.headerBtn}>
           <Ionicons name="arrow-back" size={22} color={ChatUi.headerIcon} />
@@ -113,12 +113,14 @@ export default function DisappearingMessagesScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: ChatUi.wallpaper,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ChatUi.header,
+    backgroundColor: AuthColors.white,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: ChatUi.divider,
     paddingHorizontal: 4,
     paddingVertical: 6,
   },
@@ -171,11 +173,16 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     marginHorizontal: 16,
     fontSize: 13,
-    fontWeight: '600',
-    color: AuthColors.primary,
+    fontWeight: '700',
+    color: ChatUi.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   card: {
+    marginHorizontal: 12,
     backgroundColor: AuthColors.white,
+    borderRadius: 14,
+    overflow: 'hidden',
   },
   option: {
     flexDirection: 'row',
@@ -187,10 +194,10 @@ const styles = StyleSheet.create({
   },
   optionBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AuthColors.lightBorder,
+    borderBottomColor: ChatUi.divider,
   },
   pressed: {
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: ChatUi.press,
   },
   optionCopy: {
     flex: 1,

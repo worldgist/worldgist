@@ -1,61 +1,25 @@
 import { HapticTab } from '@/components/haptic-tab';
 import { AuthColors } from '@/constants/auth';
-import { StatusUi } from '@/constants/status-ui';
 import { useAuth } from '@/context/auth-context';
 import { badgeLabel, useChatCounts } from '@/context/chat-counts-context';
+import { useNotifications } from '@/context/notifications-context';
 import { useConversations } from '@/hooks/use-conversations';
-import { webShadow } from '@/lib/shadow';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
-import { router, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import React, { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const unstable_settings = {
-  initialRouteName: 'index',
+  initialRouteName: 'home',
 };
-
-function CallsFabButton({ onPress }: { onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityLabel="Calls"
-      onPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        onPress();
-      }}
-      style={fabStyles.wrap}>
-      <View style={fabStyles.button}>
-        <Ionicons name="call" size={26} color={AuthColors.white} />
-      </View>
-    </Pressable>
-  );
-}
-
-const fabStyles = StyleSheet.create({
-  wrap: {
-    top: Platform.OS === 'android' ? -14 : -18,
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 58,
-  },
-  button: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: AuthColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...webShadow(AuthColors.primary, 6, 10, 0.35, 8),
-  },
-});
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { totalUnread, hydrateUnread } = useChatCounts();
+  const { unreadCount } = useNotifications();
   const { items: liveChats, loading } = useConversations(Boolean(user));
 
   const tabBarBottom = Math.max(insets.bottom, Platform.OS === 'android' ? 10 : 6);
@@ -71,17 +35,18 @@ export default function TabLayout() {
   }, [hydrateUnread, liveChats, loading]);
 
   const chatBadge = badgeLabel(totalUnread);
+  const notifyBadge = badgeLabel(unreadCount);
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarButton: HapticTab,
-        tabBarActiveTintColor: StatusUi.header,
+        tabBarActiveTintColor: AuthColors.primary,
         tabBarInactiveTintColor: AuthColors.lightMuted,
         tabBarHideOnKeyboard: true,
         tabBarLabelStyle: {
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: '600',
           marginTop: Platform.OS === 'android' ? -2 : 0,
         },
@@ -98,61 +63,64 @@ export default function TabLayout() {
           height: tabBarHeight,
           paddingTop: Platform.OS === 'android' ? 4 : 6,
           paddingBottom: tabBarBottom,
-          overflow: 'visible',
           elevation: 12,
+        },
+        tabBarBadgeStyle: {
+          backgroundColor: '#EF4444',
+          color: AuthColors.white,
+          fontSize: 10,
+          fontWeight: '700',
+          minWidth: 16,
+          height: 16,
+          lineHeight: Platform.OS === 'android' ? 16 : 14,
+          borderRadius: 8,
+          top: Platform.OS === 'android' ? 1 : 0,
         },
       }}>
       <Tabs.Screen
-        name="status"
+        name="home"
         options={{
-          title: 'Status',
+          title: 'Home',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'disc' : 'disc-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'home' : 'home-outline'} size={22} color={color} />
           ),
         }}
       />
       <Tabs.Screen
         name="explore"
         options={{
-          title: 'Contacts',
+          title: 'Friends',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'people' : 'people-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'people' : 'people-outline'} size={22} color={color} />
           ),
-        }}
-      />
-      <Tabs.Screen
-        name="compose"
-        options={{
-          title: '',
-          tabBarLabel: () => null,
-          tabBarButton: () => <CallsFabButton onPress={() => router.push('/calls')} />,
-          tabBarItemStyle: {
-            flex: 1,
-            minWidth: 72,
-          },
-        }}
-        listeners={{
-          tabPress: (event) => event.preventDefault(),
         }}
       />
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Chats',
+          title: 'Chat',
           tabBarBadge: chatBadge,
-          tabBarBadgeStyle: {
-            backgroundColor: AuthColors.primary,
-            color: AuthColors.white,
-            fontSize: 10,
-            fontWeight: '700',
-            minWidth: 18,
-            height: 18,
-            lineHeight: Platform.OS === 'android' ? 18 : 16,
-            borderRadius: 9,
-            top: Platform.OS === 'android' ? 1 : 0,
-          },
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'chatbubble' : 'chatbubble-outline'} size={22} color={color} />
+            <Ionicons name={focused ? 'chatbubble' : 'chatbubble-outline'} size={21} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="marketplace"
+        options={{
+          title: 'Marketplace',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'storefront' : 'storefront-outline'} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="notify"
+        options={{
+          title: 'Notifications',
+          tabBarBadge: notifyBadge,
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'notifications' : 'notifications-outline'} size={22} color={color} />
           ),
         }}
       />
@@ -161,8 +129,20 @@ export default function TabLayout() {
         options={{
           title: 'Profile',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={color} />
+            <Ionicons name={focused ? 'person-circle' : 'person-circle-outline'} size={24} color={color} />
           ),
+        }}
+      />
+      <Tabs.Screen
+        name="status"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="compose"
+        options={{
+          href: null,
         }}
       />
     </Tabs>

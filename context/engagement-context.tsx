@@ -6,16 +6,24 @@ import {
   type PostEvent,
 } from '@/constants/news';
 import { PROFILE_POSTS } from '@/constants/profile';
+import { REACTION_STORAGE_KEY, type ReactionKind } from '@/constants/reactions';
 import { useProfile } from '@/context/profile-context';
 import { emptySocial, useBookmarkMutation, useLikeMutation, type SocialState } from '@/hooks/use-social-mutations';
 import { queryKeys } from '@/lib/query-keys';
 import { pinOwnPost, recordLiveShare } from '@/lib/posts-api';
 import { isLivePostId } from '@/lib/post-id';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Share } from 'react-native';
+import { Alert, Platform, Share } from 'react-native';
+
+const LOCAL_SAVED_KEY = 'wg:saved-posts';
+
+function postShareUrl(id: string) {
+  return `https://worldgist.com/p/${encodeURIComponent(id)}`;
+}
 
 type CreatedMedia = {
   type: 'image' | 'video';
@@ -36,6 +44,13 @@ type CommentsTarget = {
   title: string;
 };
 
+type ShareTarget = {
+  id: string;
+  title: string;
+  message: string;
+  url: string;
+};
+
 type EngagementContextValue = {
   isLoved: (id: string) => boolean;
   isLiked: (id: string) => boolean;
@@ -47,7 +62,16 @@ type EngagementContextValue = {
   toggleLove: (id: string) => void;
   toggleLike: (id: string) => void;
   toggleSave: (id: string) => void;
-  shareItem: (id: string, message: string) => Promise<void>;
+  getReaction: (id: string) => ReactionKind | null;
+  setReaction: (id: string, kind: ReactionKind | null) => void;
+  shareItem: (
+    id: string,
+    message: string,
+    options?: { silent?: boolean; url?: string },
+  ) => Promise<void>;
+  openShare: (input: { id: string; title?: string; message: string; url?: string }) => void;
+  closeShare: () => void;
+  shareTarget: ShareTarget | null;
   commentsFor: (id: string) => PostComment[];
   commentsByHandle: (handle: string) => PostComment[];
   addComment: (postId: string, text: string, parentId?: string, attachment?: CommentAttachment) => PostComment | void;
@@ -99,14 +123,47 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
   });
 
   const [loved, setLoved] = useState<Set<string>>(new Set());
+  const [reactions, setReactions] = useState<Record<string, ReactionKind>>({});
   const [extraShares, setExtraShares] = useState<Record<string, number>>({});
   const [comments, setComments] = useState<PostComment[]>(SEED_COMMENTS);
   const [commentLikes, setCommentLikes] = useState<Set<string>>(new Set());
   const [commentsTarget, setCommentsTarget] = useState<CommentsTarget | null>(null);
+  const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const [createdPosts, setCreatedPosts] = useState<NewsPost[]>([]);
   const [pinned, setPinned] = useState<Set<string>>(
     () => new Set(PROFILE_POSTS.filter((item) => item.pinned).map((item) => item.id)),
   );
+
+  useEffect(() => {
+    let alive = true;
+    void AsyncStorage.getItem(LOCAL_SAVED_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const ids = JSON.parse(raw) as string[];
+        if (!Array.isArray(ids) || !ids.length) return;
+        queryClient.setQueryData<SocialState>(queryKeys.social(), (current) => {
+          const social = current ?? emptySocial();
+          const saved = { ...social.saved };
+          for (const id of ids) saved[id] = true;
+          return { ...social, saved };
+        });
+      })
+      .catch(() => undefined);
+    void AsyncStorage.getItem(REACTION_STORAGE_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const parsed = JSON.parse(raw) as Record<string, ReactionKind>;
+        if (parsed && typeof parsed === 'object') setReactions(parsed);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [queryClient]);
+
+  const persistReactions = useCallback((next: Record<string, ReactionKind>) => {
+    void AsyncStorage.setItem(REACTION_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
+  }, []);
 
   const extraComments = useMemo(() => {
     const seedIds = new Set(SEED_COMMENTS.map((item) => item.id));
@@ -126,11 +183,79 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
   const toggleLike = useCallback((id: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     likeMutation.mutate(id);
-  }, [likeMutation]);
+    setReactions((current) => {
+      const next = { ...current };
+      if (current[id]) {
+        delete next[id];
+      } else {
+        next[id] = 'like';
+      }
+      persistReactions(next);
+      return next;
+    });
+  }, [likeMutation, persistReactions]);
 
-  const toggleSave = useCallback((id: string) => {
-    bookmarkMutation.mutate(id);
-  }, [bookmarkMutation]);
+  const setReaction = useCallback(
+    (id: string, kind: ReactionKind | null) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      const currentlyLiked = Boolean(
+        (queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial()).liked[id],
+      );
+
+      setReactions((current) => {
+        const previous = current[id] ?? null;
+        const next = { ...current };
+        if (!kind) delete next[id];
+        else next[id] = kind;
+        persistReactions(next);
+
+        if (kind === 'love') {
+          setLoved((lovedSet) => new Set(lovedSet).add(id));
+        } else if (previous === 'love' || !kind) {
+          setLoved((lovedSet) => {
+            const copy = new Set(lovedSet);
+            copy.delete(id);
+            return copy;
+          });
+        }
+
+        return next;
+      });
+
+      // Keep server like in sync: any reaction counts as liked.
+      if (kind && !currentlyLiked) {
+        likeMutation.mutate(id);
+      } else if (!kind && currentlyLiked) {
+        likeMutation.mutate(id);
+      }
+    },
+    [likeMutation, persistReactions, queryClient],
+  );
+
+  const persistLocalSaved = useCallback((savedMap: Record<string, boolean>) => {
+    const ids = Object.entries(savedMap)
+      .filter(([, on]) => on)
+      .map(([id]) => id);
+    void AsyncStorage.setItem(LOCAL_SAVED_KEY, JSON.stringify(ids)).catch(() => undefined);
+  }, []);
+
+  const toggleSave = useCallback(
+    (id: string) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      bookmarkMutation.mutate(id, {
+        onSuccess: (data) => {
+          const nextSaved = Boolean(data.saved);
+          const latest = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
+          persistLocalSaved({ ...latest.saved, [id]: nextSaved });
+          Alert.alert(
+            nextSaved ? 'Saved' : 'Removed',
+            nextSaved ? 'Post saved to your bookmarks.' : 'Post removed from your saved items.',
+          );
+        },
+      });
+    },
+    [bookmarkMutation, persistLocalSaved, queryClient],
+  );
 
   const togglePin = useCallback((id: string) => {
     setPinned((current) => {
@@ -147,15 +272,38 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const shareItem = useCallback(async (id: string, message: string) => {
-    try {
-      await Share.share({ message });
-      setExtraShares((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }));
-      if (isLivePostId(id)) void recordLiveShare(id);
-    } catch {
-      Alert.alert('Share', 'Could not open the share sheet.');
-    }
+  const shareItem = useCallback(
+    async (id: string, message: string, options?: { silent?: boolean; url?: string }) => {
+      const url = options?.url || postShareUrl(id);
+      const body = message.includes(url) ? message : `${message}\n\n${url}`;
+      try {
+        const result = await Share.share(
+          Platform.OS === 'ios' ? { message: body, url } : { message: body, title: 'Worldgist' },
+        );
+        if (result.action === Share.dismissedAction) return;
+        setExtraShares((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }));
+        if (isLivePostId(id)) void recordLiveShare(id);
+        if (!options?.silent) {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+      } catch {
+        Alert.alert('Share', 'Could not open the share sheet.');
+      }
+    },
+    [],
+  );
+
+  const openShare = useCallback((input: { id: string; title?: string; message: string; url?: string }) => {
+    const url = input.url || postShareUrl(input.id);
+    setShareTarget({
+      id: input.id,
+      title: input.title || 'Share this post',
+      message: input.message,
+      url,
+    });
   }, []);
+
+  const closeShare = useCallback(() => setShareTarget(null), []);
 
   const addPost = useCallback((input: AddPostInput) => {
     const photo = input.media.find((item) => item.type === 'image');
@@ -277,17 +425,22 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<EngagementContextValue>(
     () => ({
-      isLoved: (id) => loved.has(id),
-      isLiked: (id) => Boolean(social.liked[id]),
+      isLoved: (id) => loved.has(id) || reactions[id] === 'love',
+      isLiked: (id) => Boolean(social.liked[id] || reactions[id]),
       isSaved: (id) => Boolean(social.saved[id]),
-      loveCount: (id, base) => base + (loved.has(id) ? 1 : 0),
-      likeCount: (id, base) => base + (social.liked[id] ? 1 : 0),
+      loveCount: (id, base) => base + (loved.has(id) || reactions[id] === 'love' ? 1 : 0),
+      likeCount: (id, base) => base + (social.liked[id] || reactions[id] ? 1 : 0),
       commentCount: (id, base) => base + (extraComments[id] ?? 0),
       shareCount: (id, base) => base + (extraShares[id] ?? 0),
       toggleLove,
       toggleLike,
       toggleSave,
+      getReaction: (id) => reactions[id] ?? (social.liked[id] ? 'like' : null),
+      setReaction,
       shareItem,
+      openShare,
+      closeShare,
+      shareTarget,
       commentsFor: (id) => comments.filter((item) => item.postId === id),
       commentsByHandle: (handle) =>
         comments.filter((item) => item.handle.toLowerCase() === handle.toLowerCase()),
@@ -310,10 +463,16 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       isPinned: (id) => pinned.has(id),
       togglePin,
       pinnedCount: pinned.size,
-      likedIds: Object.keys(social.liked).filter((id) => social.liked[id]),
+      likedIds: [
+        ...new Set([
+          ...Object.keys(social.liked).filter((id) => social.liked[id]),
+          ...Object.keys(reactions),
+        ]),
+      ],
     }),
     [
       loved,
+      reactions,
       social,
       extraShares,
       extraComments,
@@ -325,7 +484,10 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       toggleLove,
       toggleLike,
       toggleSave,
+      setReaction,
       shareItem,
+      openShare,
+      closeShare,
       addComment,
       removeComment,
       replaceComment,
@@ -336,6 +498,7 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       applyServerReactions,
       votePoll,
       togglePin,
+      shareTarget,
     ],
   );
 
@@ -348,10 +511,15 @@ export function useEngagement() {
   return value;
 }
 
-export function postShareMessage(post: Pick<NewsPost, 'headline' | 'summary' | 'body'>) {
-  const title = post.headline || post.body;
-  const extra = post.summary && post.summary !== title ? `\n\n${post.summary}` : '';
-  return `${title}${extra}\n\nWorldgist`;
+export function postShareMessage(post: Pick<NewsPost, 'id' | 'headline' | 'summary' | 'body' | 'source'>) {
+  const title = (post.headline || post.body || 'Check out this post').trim();
+  const extra = post.summary && post.summary !== title ? `\n${post.summary.trim()}` : '';
+  const by = post.source ? `\n— ${post.source}` : '';
+  return `${title}${extra}${by}\n\nShared via Worldgist`;
+}
+
+export function postShareLink(id: string) {
+  return `https://worldgist.com/p/${encodeURIComponent(id)}`;
 }
 
 export function sortPinned<T extends { id: string }>(items: T[], isPinned: (id: string) => boolean) {

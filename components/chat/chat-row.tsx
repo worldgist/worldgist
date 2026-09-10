@@ -25,6 +25,7 @@ export function ChatRow({ chat, onPress }: ChatRowProps) {
   const { online } = usePeerPresence(!chat.isGroup ? chat.peerUserId : undefined);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const name = displayName(chat.name, chat.id, chat.peerUserId);
+  const unread = Boolean(chat.unread);
 
   function openMenu() {
     Alert.alert(name, undefined, [
@@ -55,7 +56,7 @@ export function ChatRow({ chat, onPress }: ChatRowProps) {
         <Avatar
           initials={chat.initials}
           color={chat.color}
-          size={52}
+          size={56}
           uri={chat.avatarUri}
           ring={false}
           group={chat.isGroup}
@@ -66,37 +67,33 @@ export function ChatRow({ chat, onPress }: ChatRowProps) {
         <View style={styles.body}>
           <View style={styles.top}>
             <View style={styles.nameRow}>
-              <Text style={styles.name} numberOfLines={1}>
+              <Text style={[styles.name, unread && styles.nameUnread]} numberOfLines={1}>
                 {name}
               </Text>
               {chat.verified ? (
                 <Ionicons name="checkmark-circle" size={15} color={AuthColors.primary} />
               ) : null}
             </View>
-            <Text style={[styles.time, chat.unread ? styles.timeUnread : null]}>{chat.time}</Text>
+            <Text style={[styles.time, unread && styles.timeUnread]}>{chat.time}</Text>
           </View>
 
           <View style={styles.bottom}>
             <View style={styles.previewRow}>
               {chat.lastFromMe ? (
-                <Ionicons
-                  name={chat.read ? 'checkmark-done' : 'checkmark'}
-                  size={16}
-                  color={chat.read ? ChatUi.tickRead : ChatUi.tickSent}
-                />
+                <Text style={styles.you}>You: </Text>
               ) : null}
               {chat.hasPhoto ? (
-                <Ionicons name="camera-outline" size={14} color={AuthColors.lightMuted} />
+                <Ionicons name="image-outline" size={14} color={ChatUi.muted} />
               ) : null}
-              <Text style={[styles.preview, chat.unread ? styles.previewUnread : null]} numberOfLines={1}>
+              <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={1}>
                 {chat.preview}
               </Text>
             </View>
             <View style={styles.meta}>
-              {chat.pinned ? <Ionicons name="pin" size={14} color={AuthColors.lightMuted} /> : null}
-              {chat.unread ? (
+              {chat.pinned ? <Ionicons name="pin" size={14} color={ChatUi.muted} /> : null}
+              {unread ? (
                 <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{chat.unread > 99 ? '99+' : chat.unread}</Text>
+                  <Text style={styles.badgeText}>{chat.unread! > 99 ? '99+' : chat.unread}</Text>
                 </View>
               ) : null}
             </View>
@@ -119,18 +116,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingLeft: 12,
+    paddingLeft: 14,
     paddingRight: 16,
     paddingVertical: 10,
     backgroundColor: AuthColors.white,
   },
   pressed: {
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: ChatUi.press,
   },
   body: {
     flex: 1,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AuthColors.lightBorder,
+    borderBottomColor: ChatUi.divider,
     paddingBottom: 12,
     paddingTop: 2,
   },
@@ -148,17 +145,20 @@ const styles = StyleSheet.create({
   },
   name: {
     flexShrink: 1,
-    fontSize: 17,
-    fontWeight: '400',
+    fontSize: 16,
+    fontWeight: '600',
     color: AuthColors.lightText,
+  },
+  nameUnread: {
+    fontWeight: '800',
   },
   time: {
     fontSize: 12,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
   },
   timeUnread: {
     color: AuthColors.primary,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   bottom: {
     marginTop: 3,
@@ -173,14 +173,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
+  you: {
+    fontSize: 14,
+    color: ChatUi.muted,
+    fontWeight: '500',
+  },
   preview: {
     flex: 1,
     fontSize: 14,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
   },
   previewUnread: {
     color: AuthColors.lightText,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   meta: {
     flexDirection: 'row',

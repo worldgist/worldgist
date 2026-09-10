@@ -1,4 +1,4 @@
-import { AuthColors } from '@/constants/auth';
+import { ChatUi } from '@/constants/chat-ui';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
@@ -16,7 +16,7 @@ function Dot({ delay }: { delay: number }) {
   useEffect(() => {
     translateY.value = withRepeat(
       withSequence(
-        withDelay(delay, withTiming(-5, { duration: 240 })),
+        withDelay(delay, withTiming(-4, { duration: 240 })),
         withTiming(0, { duration: 240 }),
       ),
       -1,
@@ -46,20 +46,18 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: AuthColors.white,
-    borderWidth: 1,
-    borderColor: AuthColors.lightBorder,
+    gap: 4,
+    backgroundColor: ChatUi.incoming,
     borderRadius: 18,
-    borderBottomLeftRadius: 5,
+    borderBottomLeftRadius: 4,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    maxWidth: 78,
+    maxWidth: 72,
   },
   dot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: AuthColors.primary,
+    backgroundColor: ChatUi.muted,
   },
 });

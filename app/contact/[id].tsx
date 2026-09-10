@@ -225,8 +225,9 @@ export default function ContactDetailsScreen() {
   const presence = isGroup
     ? handle
     : peerOnline
-      ? 'online'
-      : lastSeenLine(peerLastSeenAt, chat.lastSeen) || handle;
+      ? 'Active now'
+      : lastSeenLine(peerLastSeenAt, chat.lastSeen)?.replace(/^last seen /i, 'Active ') ||
+        handle;
   const avatarUri = account?.avatarUri ?? chat.avatarUri;
 
   function openMore() {
@@ -332,22 +333,18 @@ export default function ContactDetailsScreen() {
 
   return (
     <View style={styles.safe}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        <View style={[styles.hero, { paddingTop: insets.top + 4 }]}>
-          <View style={styles.heroBar}>
-            <Pressable onPress={() => router.back()} hitSlop={8} style={styles.heroBtn}>
-              <Ionicons name="arrow-back" size={22} color={ChatUi.headerIcon} />
-            </Pressable>
-            <View style={styles.heroBarRight}>
-              <Pressable onPress={openEditContact} hitSlop={8} style={styles.heroBtn}>
-                <Ionicons name="pencil-outline" size={18} color={ChatUi.headerIcon} />
-              </Pressable>
-              <Pressable onPress={openMore} hitSlop={8} style={styles.heroBtn}>
-                <Ionicons name="ellipsis-vertical" size={18} color={ChatUi.headerIcon} />
-              </Pressable>
-            </View>
-          </View>
+        <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
+          <Pressable onPress={() => router.back()} hitSlop={8} style={styles.topBtn}>
+            <Ionicons name="arrow-back" size={24} color={AuthColors.lightText} />
+          </Pressable>
+          <Pressable onPress={openMore} hitSlop={8} style={styles.topBtn}>
+            <Ionicons name="ellipsis-horizontal" size={22} color={AuthColors.lightText} />
+          </Pressable>
+        </View>
+
+        <View style={styles.hero}>
           <Pressable
             onPress={() => {
               if (avatarUri) setPhotoOpen(true);
@@ -358,7 +355,7 @@ export default function ContactDetailsScreen() {
             <Avatar
               initials={account?.initials ?? chat.initials}
               color={account?.color ?? chat.color}
-              size={128}
+              size={112}
               uri={avatarUri}
               group={isGroup}
               verified={verified}
@@ -367,7 +364,7 @@ export default function ContactDetailsScreen() {
           </Pressable>
           <View style={styles.nameRow}>
             <Text style={styles.name}>{name}</Text>
-            {verified ? <Ionicons name="checkmark-circle" size={18} color={ChatUi.headerIcon} /> : null}
+            {verified ? <Ionicons name="checkmark-circle" size={18} color={AuthColors.primary} /> : null}
           </View>
           <Text style={styles.presence}>{presence}</Text>
           {contactEdit?.note ? <Text style={styles.note}>{contactEdit.note}</Text> : null}
@@ -375,39 +372,46 @@ export default function ContactDetailsScreen() {
           {messagesBlocked && !userBlocked ? (
             <Text style={styles.warn}>Messages from this chat are blocked</Text>
           ) : null}
-        </View>
 
-        <View style={styles.actions}>
-          <WaAction
-            icon="call-outline"
-            label="Audio"
-            disabled={userBlocked}
-            onPress={() => {
-              if (userBlocked) return;
-              placeCall({ ...chat, name, avatarUri }, false);
-            }}
-          />
-          <WaAction
-            icon="videocam-outline"
-            label="Video"
-            disabled={userBlocked}
-            onPress={() => {
-              if (userBlocked) return;
-              placeCall({ ...chat, name, avatarUri }, true);
-            }}
-          />
-          <WaAction icon="search-outline" label="Search" onPress={() => router.back()} />
-          <WaAction icon="person-outline" label="Profile" onPress={openProfile} disabled={isGroup} />
+          <View style={styles.actions}>
+            <WaAction
+              icon="call-outline"
+              label="Audio"
+              disabled={userBlocked}
+              onPress={() => {
+                if (userBlocked) return;
+                placeCall({ ...chat, name, avatarUri }, false);
+              }}
+            />
+            <WaAction
+              icon="videocam-outline"
+              label="Video"
+              disabled={userBlocked}
+              onPress={() => {
+                if (userBlocked) return;
+                placeCall({ ...chat, name, avatarUri }, true);
+              }}
+            />
+            <WaAction
+              icon={muted ? 'notifications-outline' : 'notifications-off-outline'}
+              label={muted ? 'Unmute' : 'Mute'}
+              onPress={() => {
+                if (muted) unmuteUser(chat.id, peerId);
+                else muteUser(chat.id, peerId);
+              }}
+            />
+            <WaAction icon="person-outline" label="Profile" onPress={openProfile} disabled={isGroup} />
+          </View>
         </View>
 
         <Pressable
           onPress={openShared}
-          style={({ pressed }) => [styles.mediaBlock, pressed && styles.pressed]}>
+          style={({ pressed }) => [styles.card, styles.mediaBlock, pressed && styles.pressed]}>
           <View style={styles.mediaHead}>
-            <Text style={styles.mediaTitle}>Media, links and docs</Text>
+            <Text style={styles.sectionTitle}>Media, files and links</Text>
             <View style={styles.mediaMeta}>
               <Text style={styles.mediaCount}>{mediaCount ?? chat.mediaCount ?? 0}</Text>
-              <Ionicons name="chevron-forward" size={16} color={AuthColors.lightMuted} />
+              <Ionicons name="chevron-forward" size={16} color={ChatUi.muted} />
             </View>
           </View>
           {mediaPreview.length ? (
@@ -430,13 +434,13 @@ export default function ContactDetailsScreen() {
               ))}
             </View>
           ) : (
-            <Text style={styles.mediaEmpty}>No media, links or docs</Text>
+            <Text style={styles.mediaEmpty}>No photos or videos yet</Text>
           )}
         </Pressable>
 
         {!isGroup ? (
           <View style={styles.card}>
-            <Text style={styles.cardLabel}>About and phone number</Text>
+            <Text style={styles.cardLabel}>About</Text>
             <Text style={styles.aboutText}>
               {account?.bio || contactEdit?.note || 'Hey there! I am using Worldgist.'}
             </Text>
@@ -446,6 +450,20 @@ export default function ContactDetailsScreen() {
         ) : null}
 
         <View style={styles.card}>
+          <Text style={styles.cardLabel}>Customize chat</Text>
+          <WaProfileRow
+            icon="pencil-outline"
+            value="Nickname"
+            hint={contactEdit?.name ? name : 'Set a nickname'}
+            trailing="chevron-forward"
+            onPress={openEditContact}
+          />
+          <WaProfileRow
+            icon="search-outline"
+            value="Search in conversation"
+            trailing="chevron-forward"
+            onPress={() => router.back()}
+          />
           <WaProfileRow
             icon="timer-outline"
             value="Disappearing messages"
@@ -456,20 +474,16 @@ export default function ContactDetailsScreen() {
             }
             trailing="chevron-forward"
             onPress={openDisappearing}
+            last
           />
-          <WaProfileRow
-            icon="notifications-off-outline"
-            value={muted ? 'Unmute notifications' : 'Mute notifications'}
-            onPress={() => {
-              if (muted) unmuteUser(chat.id, peerId);
-              else muteUser(chat.id, peerId);
-            }}
-          />
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardLabel}>Privacy & support</Text>
           <WaProfileRow
             icon="lock-closed-outline"
             value="Encryption"
-            hint="Messages and calls are secured with Worldgist encryption. Tap to learn more."
-            last
+            hint="Messages and calls are secured end to end."
             onPress={() =>
               Alert.alert(
                 'Encryption',
@@ -477,44 +491,60 @@ export default function ContactDetailsScreen() {
               )
             }
           />
+          {!userBlocked ? (
+            <WaProfileRow
+              icon="chatbubble-ellipses-outline"
+              value={messagesBlocked ? 'Unblock messages' : 'Restrict messages'}
+              hint={messagesBlocked ? 'You can receive messages again' : 'Stop getting new messages'}
+              onPress={onToggleMessages}
+            />
+          ) : null}
+          <WaProfileRow
+            icon={isGroup ? 'exit-outline' : 'ban-outline'}
+            value={isGroup ? `Leave ${name}` : userBlocked ? `Unblock ${name}` : `Block ${name}`}
+            danger
+            onPress={onToggleUser}
+          />
+          <WaProfileRow
+            icon="flag-outline"
+            value={`Report ${name}`}
+            danger
+            last
+            onPress={onReport}
+          />
         </View>
 
-        <View style={styles.card}>
-          <Pressable style={styles.dangerRow} onPress={onToggleUser}>
-            <Ionicons name={isGroup ? 'exit-outline' : 'ban-outline'} size={22} color={DANGER} />
-            <Text style={styles.dangerText}>
-              {isGroup ? `Leave ${name}` : userBlocked ? `Unblock ${name}` : `Block ${name}`}
-            </Text>
-          </Pressable>
-          <Pressable style={styles.dangerRow} onPress={onReport}>
-            <Ionicons name="thumbs-down-outline" size={22} color={DANGER} />
-            <Text style={styles.dangerText}>Report {name}</Text>
-          </Pressable>
-        </View>
+        <Pressable style={styles.deleteChat} onPress={confirmDelete}>
+          <Text style={styles.deleteChatText}>Delete chat</Text>
+        </Pressable>
       </ScrollView>
 
       <Modal transparent animationType="fade" visible={moreOpen} onRequestClose={() => setMoreOpen(false)}>
         <Pressable style={styles.sheetOverlay} onPress={() => setMoreOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
             <Pressable
               style={styles.sheetRow}
               onPress={() => {
                 setMoreOpen(false);
                 openEditContact();
               }}>
-              <Text style={styles.sheetTitle}>Edit</Text>
+              <Ionicons name="pencil-outline" size={20} color={AuthColors.lightText} />
+              <Text style={styles.sheetTitle}>Edit nickname</Text>
             </Pressable>
             {!userBlocked ? (
               <Pressable style={styles.sheetRow} onPress={onToggleMessages}>
+                <Ionicons name="chatbubble-ellipses-outline" size={20} color={AuthColors.lightText} />
                 <Text style={styles.sheetTitle}>
-                  {messagesBlocked ? 'Unblock messages' : 'Block messages'}
+                  {messagesBlocked ? 'Unblock messages' : 'Restrict messages'}
                 </Text>
               </Pressable>
             ) : null}
             <Pressable style={styles.sheetRow} onPress={confirmDelete}>
+              <Ionicons name="trash-outline" size={20} color={DANGER} />
               <Text style={styles.sheetDanger}>Delete chat</Text>
             </Pressable>
-            <Pressable style={styles.sheetRow} onPress={() => setMoreOpen(false)}>
+            <Pressable style={[styles.sheetRow, styles.sheetCancelRow]} onPress={() => setMoreOpen(false)}>
               <Text style={styles.sheetCancel}>Cancel</Text>
             </Pressable>
           </Pressable>
@@ -596,7 +626,7 @@ export default function ContactDetailsScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: ChatUi.wallpaper,
   },
   missing: {
     marginTop: 40,
@@ -606,25 +636,27 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: 40,
   },
-  hero: {
-    backgroundColor: ChatUi.header,
-    alignItems: 'center',
-    paddingBottom: 22,
-  },
-  heroBar: {
-    alignSelf: 'stretch',
+  topBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
+    backgroundColor: AuthColors.white,
   },
-  heroBarRight: {
-    flexDirection: 'row',
-  },
-  heroBtn: {
+  topBtn: {
     width: 44,
     height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  hero: {
+    backgroundColor: AuthColors.white,
+    alignItems: 'center',
+    paddingBottom: 20,
+    paddingHorizontal: 16,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
   },
   heroAvatar: {
     marginTop: 4,
@@ -634,53 +666,60 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 24,
+    paddingHorizontal: 16,
   },
   name: {
-    fontSize: 22,
-    fontWeight: '600',
-    color: ChatUi.headerIcon,
+    fontSize: 24,
+    fontWeight: '800',
+    color: AuthColors.lightText,
     textAlign: 'center',
   },
   presence: {
     marginTop: 4,
     fontSize: 14,
-    color: 'rgba(255,255,255,0.82)',
+    color: ChatUi.muted,
   },
   note: {
     marginTop: 6,
     fontSize: 13,
-    color: 'rgba(255,255,255,0.75)',
+    color: ChatUi.muted,
+    textAlign: 'center',
   },
   warn: {
     marginTop: 8,
     fontSize: 13,
     fontWeight: '600',
-    color: '#FECACA',
+    color: DANGER,
   },
   actions: {
+    marginTop: 18,
+    alignSelf: 'stretch',
     flexDirection: 'row',
-    justifyContent: 'space-evenly',
-    paddingVertical: 16,
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  card: {
+    marginTop: 10,
+    marginHorizontal: 12,
     backgroundColor: AuthColors.white,
+    borderRadius: 14,
+    overflow: 'hidden',
   },
   mediaBlock: {
-    marginTop: 10,
-    backgroundColor: AuthColors.white,
     paddingBottom: 12,
   },
   mediaHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 14,
     paddingBottom: 10,
   },
-  mediaTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: AuthColors.primary,
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: AuthColors.lightText,
   },
   mediaMeta: {
     flexDirection: 'row',
@@ -689,18 +728,20 @@ const styles = StyleSheet.create({
   },
   mediaCount: {
     fontSize: 13,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
   },
   mediaStrip: {
     flexDirection: 'row',
-    gap: 2,
-    paddingHorizontal: 2,
+    gap: 4,
+    paddingHorizontal: 12,
   },
   mediaThumbWrap: {
     flex: 1,
     aspectRatio: 1,
     maxWidth: '33.333%',
-    backgroundColor: AuthColors.lightFill,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: ChatUi.press,
   },
   mediaThumb: {
     width: '100%',
@@ -723,54 +764,54 @@ const styles = StyleSheet.create({
     paddingLeft: 1,
   },
   mediaEmpty: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingBottom: 4,
     fontSize: 14,
-    color: AuthColors.lightMuted,
-  },
-  card: {
-    marginTop: 10,
-    backgroundColor: AuthColors.white,
+    color: ChatUi.muted,
   },
   cardLabel: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 4,
     fontSize: 13,
-    fontWeight: '600',
-    color: AuthColors.primary,
+    fontWeight: '700',
+    color: ChatUi.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   aboutText: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    fontSize: 16,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    fontSize: 15,
     color: AuthColors.lightText,
-    lineHeight: 22,
+    lineHeight: 21,
   },
   aboutDate: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 6,
     paddingBottom: 4,
     fontSize: 13,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
   },
-  dangerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 16,
+  deleteChat: {
+    marginTop: 10,
+    marginHorizontal: 12,
+    backgroundColor: AuthColors.white,
+    borderRadius: 14,
     paddingVertical: 16,
+    alignItems: 'center',
   },
-  dangerText: {
-    fontSize: 16,
-    fontWeight: '600',
+  deleteChatText: {
+    fontSize: 15,
+    fontWeight: '700',
     color: DANGER,
   },
   pressed: {
-    backgroundColor: AuthColors.primarySoft,
+    backgroundColor: ChatUi.press,
   },
   sheetOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(11, 20, 26, 0.45)',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -780,8 +821,19 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 24,
   },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: ChatUi.divider,
+    marginBottom: 8,
+  },
   sheetRow: {
-    paddingHorizontal: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
     paddingVertical: 14,
   },
   sheetTitle: {
@@ -794,10 +846,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: DANGER,
   },
+  sheetCancelRow: {
+    justifyContent: 'center',
+    marginTop: 4,
+  },
   sheetCancel: {
     fontSize: 16,
     fontWeight: '700',
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
     textAlign: 'center',
   },
 });

@@ -1,3 +1,4 @@
+import type { FriendshipStatus } from '@/lib/friends-api';
 import { BLANK_ACCOUNT, type PublicAccount, type VerificationStatus } from '@/constants/accounts';
 import { cleanUsername } from '@/lib/auth';
 import { compressImage } from '@/lib/compress-image';
@@ -265,7 +266,10 @@ async function fetchSuggestedUsersFallback(limit: number) {
   }));
 }
 
-export type SuggestedUser = PublicAccount & { viewerFollowing: boolean };
+export type SuggestedUser = PublicAccount & {
+  viewerFollowing: boolean;
+  friendStatus?: FriendshipStatus;
+};
 
 function mapSuggestedHit(row: unknown): SuggestedUser | null {
   const hit = row as {

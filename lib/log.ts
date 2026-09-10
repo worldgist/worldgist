@@ -36,7 +36,11 @@ export function logError(
     context: sanitizeContext(context),
   };
 
+  // Skip noisy / unreportable cases (offline, DNS, auth expiry, missing RPC).
   if (isMissingRpc(error) || isTimeoutError(error) || isAuthSessionError(error)) {
+    if (__DEV__) {
+      console.warn(`[${resolved}]`, raw, payload.context);
+    }
     return;
   }
 
@@ -53,6 +57,9 @@ export function logError(
       p_context: payload.context,
     })
     .then(({ error: rpcError }) => {
-      if (rpcError && __DEV__) console.error('[log] report_client_error failed', rpcError.message);
+      if (!rpcError || !__DEV__) return;
+      // Don't cascade when reporting itself fails due to the same outage.
+      if (isTimeoutError(rpcError) || isMissingRpc(rpcError)) return;
+      console.error('[log] report_client_error failed', rpcError.message);
     });
 }

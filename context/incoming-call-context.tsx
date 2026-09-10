@@ -1,6 +1,6 @@
 import { useAuth } from '@/context/auth-context';
 import { fetchLiveCall, mapLiveCall, peerForViewer, type LiveCall } from '@/lib/live-call';
-import { onRealtimeStatus, realtimeChannels } from '@/lib/realtime';
+import { onRealtimeStatus, openRealtimeChannel, realtimeChannels } from '@/lib/realtime';
 import { openCallScreen } from '@/lib/start-call';
 import { resetOpenedCallPush } from '@/lib/open-call-push';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -76,8 +76,7 @@ export function IncomingCallProvider({ children }: { children: ReactNode }) {
       if (state === 'active') void openRinging();
     });
 
-    const channel = supabase
-      .channel(realtimeChannels.calls(userId))
+    const channel = openRealtimeChannel(realtimeChannels.calls(userId))
       .on(
         'postgres_changes',
         {

@@ -2,6 +2,7 @@ import { useAuth } from '@/context/auth-context';
 import { openIncomingCallFromPush } from '@/lib/open-call-push';
 import {
   configurePush,
+  ensureNotificationPermission,
   parsePushData,
   registerPushToken,
   subscribePushReceived,
@@ -23,6 +24,28 @@ export function openPushPayload(payload: PushPayload, viewerId?: string | null, 
     router.push(chatThreadParams(payload.conversationId, payload.actorId));
     return;
   }
+  if (
+    payload.postId &&
+    (payload.kind === 'like' ||
+      payload.kind === 'comment' ||
+      payload.kind === 'reply' ||
+      payload.kind === 'mention' ||
+      payload.kind === 'post' ||
+      payload.commentId ||
+      payload.parentCommentId)
+  ) {
+    router.push({
+      pathname: '/news/[id]',
+      params: {
+        id: payload.postId,
+        ...(payload.parentCommentId || payload.commentId
+          ? { commentId: payload.parentCommentId ?? payload.commentId }
+          : {}),
+        ...(payload.replyId ? { replyId: payload.replyId } : {}),
+      },
+    });
+    return;
+  }
   if (payload.actorId) {
     router.push({ pathname: '/user/[id]', params: { id: payload.actorId } });
     return;
@@ -40,6 +63,7 @@ export function usePushNotifications() {
 
   useEffect(() => {
     void configurePush();
+    void ensureNotificationPermission();
     if (!user?.id) {
       if (tokenRef.current) {
         void unregisterPushToken(tokenRef.current);

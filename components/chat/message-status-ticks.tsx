@@ -2,11 +2,12 @@ import { ChatUi } from '@/constants/chat-ui';
 import type { MessageStatus } from '@/constants/chats';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
+
 type MessageStatusTicksProps = {
   status: MessageStatus;
 };
 
-/** WhatsApp-style ticks: clock → single gray → double gray → double blue. */
+/** Messenger-style delivery: clock → check → double check (seen). */
 export function MessageStatusTicks({ status }: MessageStatusTicksProps) {
   if (status === 'sending') {
     return (
@@ -18,7 +19,7 @@ export function MessageStatusTicks({ status }: MessageStatusTicksProps) {
   if (status === 'sent') {
     return (
       <View style={styles.wrap}>
-        <Ionicons name="checkmark" size={14} color={ChatUi.tickSent} />
+        <Ionicons name="checkmark" size={13} color={ChatUi.tickSent} />
       </View>
     );
   }

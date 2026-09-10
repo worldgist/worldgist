@@ -118,7 +118,9 @@ function FeedPostRowInner({ post, onPress, showPinned }: FeedPostRowProps) {
           ) : null}
           {original.event ? <EventBlock event={original.event} /> : null}
 
-          <PostMediaBlock post={original} recyclingKey={original.id} />
+          <Pressable onPress={(e) => e.stopPropagation?.()}>
+            <PostMediaBlock post={original} recyclingKey={original.id} />
+          </Pressable>
 
           <EngagementBar
             variant="x"

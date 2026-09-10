@@ -10,7 +10,7 @@ type FeedActions = {
 
 const FeedActionsContext = createContext<FeedActions | null>(null);
 
-/** Post actions only — home timeline feed removed. */
+/** Shared post actions for Home feed, profiles, and post detail. */
 export function FeedProvider({ children }: { children: ReactNode }) {
   const { prependPost, removePost, getPost } = useEngagement();
 

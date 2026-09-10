@@ -53,3 +53,6 @@ app-example
 builds/
 *.apk
 *.aab
+
+.vercel
+.env*

@@ -1,6 +1,6 @@
 import { useAuth } from '@/context/auth-context';
 import type { ChatMessage } from '@/constants/chats';
-import { broadcastSend, dbMessageToChat, onRealtimeStatus, realtimeChannels } from '@/lib/realtime';
+import { broadcastSend, dbMessageToChat, onRealtimeStatus, openRealtimeChannel, openSharedRealtimeChannel, realtimeChannels } from '@/lib/realtime';
 import { isLivePostId } from '@/lib/post-id';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -35,7 +35,7 @@ export function useConversationRealtime(
 
   useEffect(() => {
     if (!isSupabaseConfigured || !live || !conversationId) return;
-    const channel = supabase.channel(realtimeChannels.typing(conversationId), {
+    const channel = openSharedRealtimeChannel(realtimeChannels.typing(conversationId), {
       config: { broadcast: { self: false } },
     });
     typingChannelRef.current = channel;
@@ -66,8 +66,7 @@ export function useConversationRealtime(
 
   useEffect(() => {
     if (!isSupabaseConfigured || !live || !conversationId || !user?.id) return;
-    const channel = supabase
-      .channel(realtimeChannels.conversation(conversationId))
+    const channel = openRealtimeChannel(realtimeChannels.conversation(conversationId))
       .on(
         'postgres_changes',
         {
@@ -160,8 +159,7 @@ export function useRepliesRealtime(postId: string | undefined, onReply: (postId:
   onReplyRef.current = onReply;
   useEffect(() => {
     if (!isSupabaseConfigured || !postId || !isLivePostId(postId)) return;
-    const channel = supabase
-      .channel(realtimeChannels.replies(postId))
+    const channel = openRealtimeChannel(realtimeChannels.replies(postId))
       .on(
         'postgres_changes',
         {
@@ -194,8 +192,7 @@ export function usePostEngagementRealtime(
 
   useEffect(() => {
     if (!isSupabaseConfigured || !postId || !isLivePostId(postId)) return;
-    const channel = supabase
-      .channel(realtimeChannels.post(postId))
+    const channel = openRealtimeChannel(realtimeChannels.post(postId))
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'likes', filter: `post_id=eq.${postId}` },

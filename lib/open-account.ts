@@ -187,7 +187,7 @@ async function resolveLivePeerUserId(conversationId: string) {
 
 /**
  * From chat surfaces: open the chat contact page (media shared, chat controls).
- * Pass social: true to open the full Worldgist profile with followers instead.
+ * Pass social: true to open the full Worldgist profile with friends instead.
  */
 export async function openChatPeerProfile(options: {
   peerUserId?: string | null;

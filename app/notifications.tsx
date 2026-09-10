@@ -4,10 +4,11 @@ import { NotificationSettingsSheet } from '@/components/notifications/settings-s
 import { getAccount } from '@/constants/accounts';
 import { AuthColors } from '@/constants/auth';
 import type { AppNotification, NotificationKind } from '@/constants/notifications';
-import { isPostNotificationKind } from '@/constants/notifications';
+import { isBellNotificationKind } from '@/constants/notifications';
 import { useNotifications } from '@/context/notifications-context';
 import { useProfile } from '@/context/profile-context';
 import { useStatus } from '@/context/status-context';
+import { confirmFriendRequestFromUser, deleteFriendRequestFromUser } from '@/lib/api';
 import { toSafeUserMessage } from '@/lib/errors';
 import { openNotificationDestination } from '@/lib/open-notification';
 import { initialsFromName } from '@/lib/profile-format';
@@ -15,43 +16,83 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Pressable,
+  RefreshControl,
+  SectionList,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const TABS = [
   { id: 'all', label: 'All' },
-  { id: 'messages', label: 'Messages' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'friends', label: 'Friends' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
 
-const TAB_KINDS: Record<TabId, NotificationKind[] | null> = {
-  all: null,
-  messages: ['message'],
-};
+const FRIEND_KINDS: NotificationKind[] = ['friend_request', 'friend_accept', 'follow'];
 
 function actionCopy(item: AppNotification) {
+  const others =
+    item.others && item.others > 0
+      ? ` and ${item.others} other${item.others === 1 ? '' : 's'}`
+      : '';
+
   switch (item.kind) {
+    case 'friend_request':
+    case 'follow':
+      return 'sent you a friend request.';
+    case 'friend_accept':
+      return 'accepted your friend request.';
+    case 'like':
+      return `liked your post${others}.`;
+    case 'comment':
+      return 'commented on your post.';
+    case 'reply':
+      return 'replied to your comment.';
+    case 'mention':
+      return 'mentioned you in a post.';
+    case 'post':
+      return 'shared a new post.';
     case 'story':
-      return 'posted a story';
+      return 'added to their story.';
+    case 'trending':
+      return item.topicLabel
+        ? `· ${item.topicLabel} is trending.`
+        : '· something is trending near you.';
     case 'message':
-      return 'sent you a message';
+      return 'sent you a message.';
     default:
-      return 'sent you an update';
+      return 'sent you an update.';
   }
 }
 
 function isVisibleNotification(item: AppNotification) {
-  return item.kind !== 'follow' && !isPostNotificationKind(item.kind);
+  return isBellNotificationKind(item.kind);
 }
 
+function isFriendRequestKind(kind: NotificationKind) {
+  return kind === 'friend_request' || kind === 'follow';
+}
+
+type Section = { title: string; data: AppNotification[] };
+
 export default function NotificationsScreen() {
-  const { items, unreadCount, markRead, markUnread, markAllRead, removeItem, reload } = useNotifications();
+  const { items, unreadCount, markRead, markUnread, markAllRead, removeItem, reload } =
+    useNotifications();
   const { profile, accountById } = useProfile();
   const { mine, recent, viewed, openStatus } = useStatus();
   const [tab, setTab] = useState<TabId>('all');
   const [query, setQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [friendBusyId, setFriendBusyId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -59,12 +100,21 @@ export default function NotificationsScreen() {
     }, [reload]),
   );
 
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const filtered = useMemo(() => {
-    const kinds = TAB_KINDS[tab];
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
       if (!isVisibleNotification(item)) return false;
-      if (kinds && !kinds.includes(item.kind)) return false;
+      if (tab === 'unread' && !item.unread) return false;
+      if (tab === 'friends' && !FRIEND_KINDS.includes(item.kind)) return false;
       if (!q) return true;
       const actor = accountById(item.actorId) ?? getAccount(item.actorId);
       const hay = [
@@ -81,9 +131,53 @@ export default function NotificationsScreen() {
     });
   }, [accountById, items, query, tab]);
 
+  const sections = useMemo((): Section[] => {
+    const fresh = filtered.filter((item) => item.unread);
+    const earlier = filtered.filter((item) => !item.unread);
+    const out: Section[] = [];
+    if (fresh.length) out.push({ title: 'New', data: fresh });
+    if (earlier.length) out.push({ title: 'Earlier', data: earlier });
+    return out;
+  }, [filtered]);
+
   function actorFor(id: string) {
     if (id === 'me') return profile;
     return accountById(id) ?? getAccount(id);
+  }
+
+  async function onConfirmFriend(item: AppNotification) {
+    if (friendBusyId) return;
+    setFriendBusyId(item.id);
+    try {
+      const result = await confirmFriendRequestFromUser(item.actorId);
+      if (result.status === 'error') {
+        Alert.alert('Friends', result.error?.message || 'Could not confirm that friend request.');
+        return;
+      }
+      markRead(item.id);
+      removeItem(item.id);
+    } catch (error) {
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
+    } finally {
+      setFriendBusyId(null);
+    }
+  }
+
+  async function onDeleteFriend(item: AppNotification) {
+    if (friendBusyId) return;
+    setFriendBusyId(item.id);
+    try {
+      const result = await deleteFriendRequestFromUser(item.actorId);
+      if (result.status === 'error') {
+        Alert.alert('Friends', result.error?.message || 'Could not delete that friend request.');
+        return;
+      }
+      removeItem(item.id);
+    } catch (error) {
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not delete that friend request.'));
+    } finally {
+      setFriendBusyId(null);
+    }
   }
 
   async function openItem(item: AppNotification) {
@@ -128,95 +222,110 @@ export default function NotificationsScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.header}>
-        <View style={styles.headerSide}>
-          <Pressable onPress={() => router.back()} hitSlop={10} style={styles.iconBtn}>
-            <Ionicons name="chevron-back" size={24} color={AuthColors.lightText} />
-          </Pressable>
-        </View>
-        <View style={styles.headerCopy}>
-          <Text style={styles.title}>Notifications</Text>
-          <Text style={styles.subtitle}>
-            {unreadCount ? `${unreadCount} new` : "You're all caught up"}
-          </Text>
-        </View>
-        <View style={[styles.headerSide, styles.headerSideEnd]}>
+        <Text style={styles.title}>Notifications</Text>
+        <View style={styles.headerActions}>
           <Pressable
             onPress={markAllRead}
             hitSlop={8}
-            style={styles.iconBtn}
+            style={styles.headerBtn}
             accessibilityLabel="Mark all as read"
             disabled={!unreadCount}>
             <Ionicons
-              name="checkmark-done-outline"
-              size={22}
-              color={unreadCount ? AuthColors.primary : AuthColors.lightMuted}
+              name="checkmark-done"
+              size={20}
+              color={unreadCount ? AuthColors.primary : '#BCC0C4'}
             />
           </Pressable>
           <Pressable
             onPress={() => setSettingsOpen(true)}
             hitSlop={8}
-            style={styles.iconBtn}
+            style={styles.headerBtn}
             accessibilityLabel="Notification settings">
-            <Ionicons name="settings-outline" size={20} color={AuthColors.lightText} />
+            <Ionicons name="ellipsis-horizontal" size={20} color={AuthColors.lightText} />
           </Pressable>
         </View>
       </View>
 
-      <View style={styles.tabs}>
+      <View style={styles.pills}>
         {TABS.map((item) => {
           const on = tab === item.id;
           return (
-            <Pressable key={item.id} onPress={() => setTab(item.id)} style={styles.tab}>
-              <Text style={[styles.tabText, on && styles.tabTextOn]}>{item.label}</Text>
-              {on ? <View style={styles.tabLine} /> : <View style={styles.tabLineOff} />}
+            <Pressable
+              key={item.id}
+              onPress={() => setTab(item.id)}
+              style={[styles.pill, on && styles.pillOn]}>
+              <Text style={[styles.pillText, on && styles.pillTextOn]}>{item.label}</Text>
+              {item.id === 'unread' && unreadCount ? (
+                <View style={[styles.pillBadge, on && styles.pillBadgeOn]}>
+                  <Text style={styles.pillBadgeText}>
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           );
         })}
       </View>
 
       <View style={styles.search}>
-        <Ionicons name="search" size={16} color={AuthColors.lightMuted} />
+        <Ionicons name="search" size={16} color="#65676B" />
         <TextInput
           value={query}
           onChangeText={setQuery}
           placeholder="Search notifications"
-          placeholderTextColor={AuthColors.lightMuted}
+          placeholderTextColor="#65676B"
           style={styles.searchInput}
         />
         {query ? (
           <Pressable onPress={() => setQuery('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={16} color={AuthColors.lightMuted} />
+            <Ionicons name="close-circle" size={16} color="#BCC0C4" />
           </Pressable>
         ) : null}
       </View>
 
-      <FlatList
-        data={filtered}
+      <SectionList
+        sections={sections}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.list}
+        stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
-        initialNumToRender={8}
-        maxToRenderPerBatch={6}
-        windowSize={7}
-        updateCellsBatchingPeriod={50}
-        removeClippedSubviews
+        contentContainerStyle={[styles.list, !filtered.length && styles.listGrow]}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={AuthColors.primary}
+            colors={[AuthColors.primary]}
+            progressBackgroundColor={AuthColors.white}
+          />
+        }
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHead}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            {section.title === 'New' && unreadCount ? (
+              <Pressable onPress={markAllRead} hitSlop={8}>
+                <Text style={styles.sectionAction}>Mark all read</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <View style={styles.emptyIcon}>
-              <Ionicons name="notifications-off-outline" size={28} color={AuthColors.primary} />
+              <Ionicons name="notifications-off-outline" size={32} color={AuthColors.primary} />
             </View>
             <Text style={styles.emptyTitle}>
-              {query ? 'No matches' : 'No notifications yet'}
+              {query ? 'No matches' : tab === 'unread' ? 'No new notifications' : 'No notifications yet'}
             </Text>
             <Text style={styles.empty}>
               {query
                 ? 'Try a name or keyword.'
-                : 'Messages and status updates will land here.'}
+                : 'Likes, comments, and friend requests will show up here.'}
             </Text>
           </View>
         }
         renderItem={({ item }) => {
           const actor = actorFor(item.actorId);
+          const friendRequest = isFriendRequestKind(item.kind);
           return (
             <NotificationRow
               item={item}
@@ -229,6 +338,9 @@ export default function NotificationsScreen() {
               body={actionCopy(item)}
               onPress={() => void openItem(item)}
               onLongPress={() => onLongPress(item)}
+              friendBusy={friendBusyId === item.id}
+              onConfirmFriend={friendRequest ? () => void onConfirmFriend(item) : undefined}
+              onDeleteFriend={friendRequest ? () => void onDeleteFriend(item) : undefined}
             />
           );
         }}
@@ -247,76 +359,86 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-  },
-  iconBtn: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerSide: {
-    width: 88,
-  },
-  headerSideEnd: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  headerCopy: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 8,
+    backgroundColor: AuthColors.white,
   },
   title: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 28,
+    fontWeight: '800',
     color: AuthColors.lightText,
+    paddingLeft: 4,
   },
-  subtitle: {
-    marginTop: 2,
-    fontSize: 13,
-    color: AuthColors.lightMuted,
-  },
-  tabs: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: AuthColors.lightBorder,
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingTop: 10,
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: AuthColors.lightMuted,
-    paddingBottom: 10,
-  },
-  tabTextOn: {
-    color: AuthColors.primary,
-  },
-  tabLine: {
-    height: 2,
-    alignSelf: 'stretch',
-    backgroundColor: AuthColors.primary,
-    borderRadius: 1,
-  },
-  tabLineOff: {
-    height: 2,
-    alignSelf: 'stretch',
-    backgroundColor: 'transparent',
-  },
-  search: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 16,
-    marginVertical: 12,
-    paddingHorizontal: 12,
+  },
+  headerBtn: {
+    width: 40,
     height: 40,
+    borderRadius: 20,
+    backgroundColor: '#E4E6EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    backgroundColor: AuthColors.white,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#E4E6EB',
+  },
+  pillOn: {
+    backgroundColor: AuthColors.primarySoft,
+  },
+  pillText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: AuthColors.lightText,
+  },
+  pillTextOn: {
+    color: AuthColors.primary,
+  },
+  pillBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
     borderRadius: 10,
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: '#F02849',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillBadgeOn: {
+    backgroundColor: AuthColors.primary,
+  },
+  pillBadgeText: {
+    color: AuthColors.white,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  search: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#E4E6EB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
   },
   searchInput: {
     flex: 1,
@@ -325,32 +447,55 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   list: {
-    paddingBottom: 24,
+    paddingBottom: 28,
+  },
+  listGrow: {
+    flexGrow: 1,
+  },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+    backgroundColor: AuthColors.white,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: AuthColors.lightText,
+  },
+  sectionAction: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: AuthColors.primary,
   },
   emptyWrap: {
     alignItems: 'center',
     paddingHorizontal: 32,
-    paddingTop: 48,
+    paddingTop: 56,
     gap: 8,
   },
   emptyIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: AuthColors.lightFill,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#F0F2F5',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
   emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 20,
+    fontWeight: '800',
     color: AuthColors.lightText,
+    textAlign: 'center',
   },
   empty: {
+    fontSize: 15,
+    lineHeight: 21,
+    color: '#65676B',
     textAlign: 'center',
-    fontSize: 14,
-    lineHeight: 20,
-    color: AuthColors.lightMuted,
   },
 });

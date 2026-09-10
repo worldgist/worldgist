@@ -23,6 +23,7 @@ export function StatusListRow({
   avatarUri,
   onPress,
   onAdd,
+  onViewers,
   showDivider = true,
 }: StatusListRowProps) {
   const unseen = unseenUpdates(item, seen).length;
@@ -34,10 +35,13 @@ export function StatusListRow({
     [item.updates],
   );
 
+  const views = item.updates.reduce((sum, update) => sum + (update.viewCount ?? 0), 0);
   const subtitle = item.isMe
     ? hasUpdates
-      ? 'Tap + to add another status'
-      : 'Tap to add status'
+      ? views > 0
+        ? `${views} ${views === 1 ? 'view' : 'views'} · Tap to view`
+        : 'Tap to view your story'
+      : 'Add to your story'
     : item.time;
 
   return (
@@ -51,18 +55,18 @@ export function StatusListRow({
           updateIds={hasUpdates ? ringUpdateIds : undefined}
           seenIds={seen}
           segments={hasUpdates ? item.updates.length : 1}
-          size={52}>
+          size={56}>
           {item.isMe ? (
             <MyStatusThumb
               item={item}
-              size={52}
+              size={56}
               avatarUri={avatarUri}
               onView={onPress}
               onAdd={hasUpdates ? onAdd : onPress}
             />
           ) : (
-            <Pressable onPress={onPress} accessibilityLabel={`${item.name} status`}>
-              <StatusPreview item={item} size={52} avatarUri={avatarUri} />
+            <Pressable onPress={onPress} accessibilityLabel={`${item.name} story`}>
+              <StatusPreview item={item} size={56} avatarUri={avatarUri} />
             </Pressable>
           )}
         </SegmentedStoryRing>
@@ -70,7 +74,7 @@ export function StatusListRow({
       <Pressable onPress={onPress} style={styles.copy}>
         <View style={styles.nameRow}>
           <Text style={styles.name} numberOfLines={1}>
-            {item.isMe ? 'My status' : item.name}
+            {item.isMe ? 'Your story' : item.name}
           </Text>
           {item.verified ? (
             <Ionicons name="checkmark-circle" size={15} color={AuthColors.primary} />
@@ -80,6 +84,15 @@ export function StatusListRow({
           {subtitle}
         </Text>
       </Pressable>
+      {item.isMe && hasUpdates && onViewers ? (
+        <Pressable
+          onPress={onViewers}
+          hitSlop={8}
+          style={styles.viewersBtn}
+          accessibilityLabel="See who viewed">
+          <Ionicons name="eye-outline" size={20} color="#65676B" />
+        </Pressable>
+      ) : null}
       {showDivider ? <View style={styles.divider} /> : null}
     </View>
   );
@@ -89,8 +102,8 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
+    gap: 12,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     position: 'relative',
   },
@@ -108,19 +121,27 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   name: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: AuthColors.lightText,
     flexShrink: 1,
   },
   sub: {
     marginTop: 2,
-    fontSize: 14,
-    color: AuthColors.lightMuted,
+    fontSize: 13,
+    color: '#65676B',
   },
   subOn: {
     color: AuthColors.lightText,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  viewersBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F0F2F5',
   },
   divider: {
     position: 'absolute',
@@ -128,6 +149,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: StyleSheet.hairlineWidth,
-    backgroundColor: AuthColors.lightBorder,
+    backgroundColor: '#E4E6EB',
   },
 });

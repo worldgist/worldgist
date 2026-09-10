@@ -4,7 +4,7 @@ import { KIND_META, type AppNotification } from '@/constants/notifications';
 import { mediaUrl } from '@/lib/media-url';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 type NotificationRowProps = {
   item: AppNotification;
@@ -18,12 +18,15 @@ type NotificationRowProps = {
   thumb?: string;
   onPress: () => void;
   onLongPress: () => void;
+  onConfirmFriend?: () => void;
+  onDeleteFriend?: () => void;
+  friendBusy?: boolean;
 };
 
+/** Facebook-style notification row. */
 export function NotificationRow({
   item,
   actorName,
-  actorHandle,
   actorInitials,
   actorColor,
   actorVerified,
@@ -32,8 +35,15 @@ export function NotificationRow({
   thumb,
   onPress,
   onLongPress,
+  onConfirmFriend,
+  onDeleteFriend,
+  friendBusy,
 }: NotificationRowProps) {
   const meta = KIND_META[item.kind];
+  const friendRequest = item.kind === 'friend_request' || item.kind === 'follow';
+  const showPreview =
+    Boolean(item.preview) &&
+    (item.kind === 'comment' || item.kind === 'reply' || item.kind === 'mention' || item.kind === 'message');
 
   return (
     <Pressable
@@ -49,33 +59,63 @@ export function NotificationRow({
         <Avatar
           initials={actorInitials}
           color={actorColor}
-          size={48}
+          size={56}
           uri={actorUri}
           verified={actorVerified}
         />
         <View style={[styles.kind, { backgroundColor: meta.color }]}>
-          <Ionicons name={meta.icon} size={10} color={AuthColors.white} />
+          <Ionicons name={meta.icon} size={12} color={AuthColors.white} />
         </View>
       </View>
+
       <View style={styles.body}>
         <Text style={styles.copy} numberOfLines={3}>
           <Text style={styles.name}>{actorName}</Text>
           {` ${body}`}
         </Text>
-        {item.preview ? (
+        {showPreview ? (
           <Text style={styles.preview} numberOfLines={2}>
             {item.preview}
           </Text>
         ) : null}
-        <Text style={styles.meta}>
-          {item.time}
-          {item.unread ? ' · New' : ''}
-          {` · ${actorHandle}`}
-        </Text>
+        <Text style={[styles.meta, item.unread && styles.metaUnread]}>{item.time}</Text>
+
+        {friendRequest && onConfirmFriend && onDeleteFriend ? (
+          <View style={styles.friendActions}>
+            <Pressable
+              style={styles.confirmBtn}
+              disabled={friendBusy}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onConfirmFriend();
+              }}>
+              {friendBusy ? (
+                <ActivityIndicator color={AuthColors.white} size="small" />
+              ) : (
+                <Text style={styles.confirmText}>Confirm</Text>
+              )}
+            </Pressable>
+            <Pressable
+              style={styles.deleteBtn}
+              disabled={friendBusy}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onDeleteFriend();
+              }}>
+              <Text style={styles.deleteText}>Delete</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
+
       {thumb ? (
-        <Image source={{ uri: mediaUrl(thumb, 'thumb') ?? thumb }} style={styles.thumb} contentFit="cover" cachePolicy="memory-disk" />
-      ) : item.unread ? (
+        <Image
+          source={{ uri: mediaUrl(thumb, 'thumb') ?? thumb }}
+          style={styles.thumb}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+        />
+      ) : item.unread && !friendRequest ? (
         <View style={styles.dot} />
       ) : null}
     </Pressable>
@@ -87,22 +127,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: AuthColors.white,
   },
   unread: {
-    backgroundColor: AuthColors.primarySoft,
+    backgroundColor: '#E7F3FF',
   },
   pressed: {
-    backgroundColor: AuthColors.lightCard,
+    opacity: 0.92,
   },
   kind: {
     position: 'absolute',
     right: -2,
     bottom: -2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -111,10 +152,10 @@ const styles = StyleSheet.create({
   body: {
     flex: 1,
     minWidth: 0,
-    paddingTop: 1,
+    paddingTop: 2,
   },
   copy: {
-    fontSize: 14,
+    fontSize: 15,
     lineHeight: 20,
     color: AuthColors.lightText,
   },
@@ -122,28 +163,71 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   preview: {
-    marginTop: 4,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(0,0,0,0.12)',
+    backgroundColor: AuthColors.white,
     fontSize: 13,
     lineHeight: 18,
-    color: AuthColors.lightMuted,
+    color: '#65676B',
   },
   meta: {
     marginTop: 4,
-    fontSize: 12,
-    color: AuthColors.lightMuted,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#65676B',
+  },
+  metaUnread: {
+    color: AuthColors.primary,
+  },
+  friendActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  confirmBtn: {
+    minWidth: 110,
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: 6,
+    backgroundColor: AuthColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmText: {
+    color: AuthColors.white,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  deleteBtn: {
+    minWidth: 110,
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: 6,
+    backgroundColor: '#E4E6EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteText: {
+    color: AuthColors.lightText,
+    fontSize: 15,
+    fontWeight: '700',
   },
   thumb: {
-    width: 52,
-    height: 52,
-    borderRadius: 10,
-    backgroundColor: AuthColors.lightFill,
+    width: 56,
+    height: 56,
+    borderRadius: 8,
+    backgroundColor: '#F0F2F5',
     alignSelf: 'center',
   },
   dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     backgroundColor: AuthColors.primary,
-    marginTop: 18,
+    marginTop: 20,
   },
 });

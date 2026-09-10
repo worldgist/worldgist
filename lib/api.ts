@@ -2,6 +2,7 @@ import type { PublicAccount } from '@/constants/accounts';
 import type { ChatMessage } from '@/constants/chats';
 import type { FeedTab } from '@/constants/feed';
 import type { AppNotification } from '@/constants/notifications';
+import { BELL_EXCLUDED_KINDS, isBellNotificationKind } from '@/constants/notifications';
 import type { NewsPost } from '@/constants/news';
 import { empty, fail, ok, runMutation, runQuery, withRetry, type ApiResult, type Paginated } from '@/lib/api-result';
 import { dbNotificationToApp } from '@/lib/realtime';
@@ -13,11 +14,20 @@ import {
   deleteLivePost,
   fetchFeedPage,
   fetchPostCard,
-  toggleLiveFollow,
   toggleLiveLike,
   toggleLiveRepost,
   type CreateLivePostInput,
 } from '@/lib/posts-api';
+import {
+  acceptFriendRequest,
+  acceptIncomingFromUser,
+  cancelFriendRequest,
+  declineFriendRequest,
+  declineIncomingFromUser,
+  sendFriendRequest,
+  unfriendUser,
+  type FriendshipState,
+} from '@/lib/friends-api';
 import { fetchProfileCard } from '@/lib/profile-api';
 import { getSearchProvider } from '@/lib/search';
 import type { HashtagSearchHit, SearchPage, TopicSearchHit } from '@/lib/search';
@@ -37,9 +47,14 @@ function asPage(items: NewsPost[], cursor: FeedCursor, hasMore: boolean): Pagina
   return { items, nextCursor: cursor, hasMore };
 }
 
-export async function getHomeFeed(tab: FeedTab = 'for-you', cursor: FeedCursor = null, limit?: number) {
+export async function getHomeFeed(
+  tab: FeedTab = 'for-you',
+  cursor: FeedCursor = null,
+  limit?: number,
+  options?: { bypassCache?: boolean },
+) {
   return runQuery(async () => {
-    const page = await fetchFeedPage(tab, cursor, limit);
+    const page = await fetchFeedPage(tab, cursor, limit, options);
     return asPage(page.items, page.cursor, page.hasMore);
   }, 'Could not load the feed.');
 }
@@ -92,18 +107,32 @@ export async function repostPost(postId: string) {
   return runMutation(() => toggleLiveRepost(postId), 'Could not repost.');
 }
 
-async function setFollowing(userId: string, following: boolean) {
-  const first = await toggleLiveFollow(userId);
-  if (first.following === following) return first;
-  return toggleLiveFollow(userId);
+export async function followUser(userId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => sendFriendRequest(userId), 'Could not send that friend request.');
 }
 
-export async function followUser(userId: string) {
-  return runMutation(() => setFollowing(userId, true), 'Could not follow that account.');
+export async function unfollowUser(userId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => unfriendUser(userId), 'Could not remove that friend.');
 }
 
-export async function unfollowUser(userId: string) {
-  return runMutation(() => setFollowing(userId, false), 'Could not unfollow that account.');
+export async function confirmFriendRequest(requestId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => acceptFriendRequest(requestId), 'Could not confirm that friend request.');
+}
+
+export async function confirmFriendRequestFromUser(userId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => acceptIncomingFromUser(userId), 'Could not confirm that friend request.');
+}
+
+export async function deleteFriendRequest(requestId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => declineFriendRequest(requestId), 'Could not update that friend request.');
+}
+
+export async function deleteFriendRequestFromUser(userId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => declineIncomingFromUser(userId), 'Could not update that friend request.');
+}
+
+export async function cancelOutgoingFriendRequest(userId: string): Promise<ApiResult<FriendshipState>> {
+  return runMutation(() => cancelFriendRequest(userId), 'Could not cancel that friend request.');
 }
 
 export async function getProfile(userId: string): Promise<ApiResult<PublicAccount>> {
@@ -125,8 +154,7 @@ async function listNotificationsFromTable(limit: number) {
   const { data, error } = await supabase
     .from('notifications')
     .select('id, recipient_id, actor_id, kind, post_id, message_id, read_at, created_at, messages(conversation_id)')
-    .neq('kind', 'message')
-    .neq('kind', 'follow')
+    .not('kind', 'in', `(${BELL_EXCLUDED_KINDS.join(',')})`)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw error;
@@ -138,7 +166,7 @@ async function listNotificationsFromTable(limit: number) {
       conversation_id: messages?.conversation_id ?? null,
     };
   });
-  return mapNotificationRows(rows);
+  return mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
 }
 
 export async function markAllNotificationsRead() {
@@ -191,8 +219,7 @@ export async function getUnreadNotificationCount() {
       .from('notifications')
       .select('id', { count: 'exact', head: true })
       .eq('recipient_id', userId)
-      .neq('kind', 'message')
-      .neq('kind', 'follow')
+      .not('kind', 'in', `(${BELL_EXCLUDED_KINDS.join(',')})`)
       .is('read_at', null);
     if (error) return 0;
     return count ?? 0;
@@ -212,7 +239,7 @@ export async function getNotifications(limit = 20): Promise<ApiResult<Paginated<
       | Record<string, unknown>[]
       | { data?: Record<string, unknown>[]; nextCursor?: string | null; next_cursor?: string | null };
     const rows = Array.isArray(payload) ? payload : (payload.data ?? []);
-    const items = mapNotificationRows(rows).filter((item) => item.kind !== 'message' && item.kind !== 'follow');
+    const items = mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
     const nextCursor = Array.isArray(payload) ? null : (payload.nextCursor ?? payload.next_cursor ?? null);
     return { items, nextCursor, hasMore: Boolean(nextCursor) };
   }, 'Could not load notifications.');

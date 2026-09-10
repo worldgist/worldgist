@@ -1,33 +1,48 @@
 import { Avatar } from '@/components/chat/avatar';
 import { ReportSheet } from '@/components/chat/report-sheet';
-import { ProfilePhotoViewer, type ProfilePhotoKind } from '@/components/profile/profile-photo-viewer';
-import { WaAction, WaProfileRow } from '@/components/profile/wa-profile-row';
-import { AuthColors } from '@/constants/auth';
-import { chatIdForAccount, type PublicAccount, type VerificationStatus } from '@/constants/accounts';
-import { useAuth } from '@/context/auth-context';
-import { useAppSettings } from '@/context/app-settings-context';
-import { useChatModeration } from '@/context/chat-moderation-context';
-import { usePeerPresence } from '@/context/realtime-context';
-import { useProfile } from '@/context/profile-context';
-import { toSafeUserMessage } from '@/lib/errors';
-import { isLivePostId } from '@/lib/post-id';
-import { openChatThread } from '@/lib/open-account';
-import { findConversationForPeer } from '@/lib/conversation-index';
+import { HomePostCard } from '@/components/home/home-post-card';
 import {
-  countConversationMedia,
-  fetchConversationMedia,
-  type ConversationMediaItem,
-} from '@/lib/live-chat';
-import { VERIFICATION_LABELS, websiteHref, websiteLabel } from '@/lib/profile-format';
+  ProfileActionBar,
+  ProfileActionButton,
+  ProfileIconButton,
+} from '@/components/profile/profile-action-bar';
+import { ProfileMediaGrid } from '@/components/profile/profile-media-grid';
+import { ProfilePhotoUpload } from '@/components/profile/profile-photo-upload';
+import { ProfilePhotoViewer, type ProfilePhotoKind } from '@/components/profile/profile-photo-viewer';
+import {
+  chatIdForAccount,
+  postsForAccount,
+  type PublicAccount,
+  type VerificationStatus,
+} from '@/constants/accounts';
+import { AuthColors } from '@/constants/auth';
+import { STATUS_FEATURES_ENABLED } from '@/constants/features';
+import { formatCount, type NewsPost } from '@/constants/news';
+import { PROFILE_POSTS } from '@/constants/profile';
+import { useAppSettings } from '@/context/app-settings-context';
+import { useAuth } from '@/context/auth-context';
+import { useChatModeration } from '@/context/chat-moderation-context';
+import { useProfile } from '@/context/profile-context';
+import { usePeerPresence } from '@/context/realtime-context';
+import { useStatus } from '@/context/status-context';
+import { useProfileActivity } from '@/hooks/use-profile-activity';
+import { followUser, unfollowUser, cancelOutgoingFriendRequest, confirmFriendRequestFromUser, deleteFriendRequestFromUser } from '@/lib/api';
+import { findConversationForPeer } from '@/lib/conversation-index';
+import { toSafeUserMessage } from '@/lib/errors';
+import { getFriendshipStatus, type FriendshipStatus } from '@/lib/friends-api';
 import { lastSeenLine, fetchLastSeenAt } from '@/lib/last-seen';
-import { startCall } from '@/lib/start-call';
-import { ChatUi } from '@/constants/chat-ui';
+import { openChatThread } from '@/lib/open-account';
+import { isLivePostId } from '@/lib/post-id';
+import { websiteHref, websiteLabel } from '@/lib/profile-format';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Modal,
@@ -46,6 +61,8 @@ type ProfileViewProps = {
   showBack?: boolean;
 };
 
+type ProfileTab = 'posts' | 'photos';
+
 function verificationOf(account: PublicAccount): VerificationStatus {
   return account.verificationStatus ?? (account.verified ? 'verified' : 'unverified');
 }
@@ -63,11 +80,16 @@ const SELF_MORE: {
   { title: 'Help', subtitle: 'Guides, contact, and policies', route: '/help', icon: 'help-circle-outline' },
 ];
 
+const COVER_H = 180;
+const AVATAR = 136;
+
+/** Facebook-style profile for self and other users. */
 export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   const insets = useSafeAreaInsets();
   const { profile } = useProfile();
   const { signOut, user } = useAuth();
   const { settings } = useAppSettings();
+  const { openCreate } = useStatus();
   const display = isSelf ? profile : account;
   const liveUserId = isSelf
     ? profile.supabaseId
@@ -94,20 +116,96 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   const chatId = chatIdForAccount(display.supabaseId || display.id);
   const blocked = isUserBlocked(chatId, liveUserId);
   const muted = isUserMuted(chatId, liveUserId);
+  const activity = useProfileActivity(liveUserId);
+  const [tab, setTab] = useState<ProfileTab>('posts');
   const [moreOpen, setMoreOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [photoView, setPhotoView] = useState<{ kind: ProfilePhotoKind; uri: string } | null>(null);
+  const [photoSheet, setPhotoSheet] = useState<ProfilePhotoKind | null>(null);
   const [seenLine, setSeenLine] = useState('');
-  const [chatMedia, setChatMedia] = useState<ConversationMediaItem[]>([]);
-  const [mediaCount, setMediaCount] = useState(0);
-  const canMessage = Boolean(!isSelf && liveUserId);
+  const [friendStatus, setFriendStatus] = useState<FriendshipStatus>(
+    display.viewerFollowing ? 'friends' : 'none',
+  );
+  const [friendRequestId, setFriendRequestId] = useState<string | undefined>();
+  const [friendBusy, setFriendBusy] = useState(false);
+
   const verifyStatus = verificationOf(display);
-  const conversationId = !isSelf && liveUserId ? findConversationForPeer(liveUserId)?.conversationId : null;
+  const canMessage = Boolean(!isSelf && liveUserId);
+
+  useEffect(() => {
+    setFriendStatus(display.viewerFollowing ? 'friends' : 'none');
+    setFriendRequestId(undefined);
+  }, [display.id, display.viewerFollowing]);
+
+  useEffect(() => {
+    if (isSelf || !liveUserId || !isSupabaseConfigured) return;
+    let alive = true;
+    void getFriendshipStatus(liveUserId).then((state) => {
+      if (!alive) return;
+      setFriendStatus(state.status);
+      setFriendRequestId(state.requestId);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isSelf, liveUserId]);
+
+  useEffect(() => {
+    if (isSelf || !liveUserId) {
+      setSeenLine('');
+      return;
+    }
+    let alive = true;
+    void fetchLastSeenAt(liveUserId).then((iso) => {
+      if (alive) setSeenLine(lastSeenLine(iso));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isSelf, liveUserId]);
+
+  const seedPosts = useMemo(() => {
+    if (isSelf) return PROFILE_POSTS;
+    return postsForAccount(display.id);
+  }, [display.id, isSelf]);
+
+  const posts: NewsPost[] = activity.live && isSupabaseConfigured ? activity.posts : seedPosts;
+  const mediaPosts: NewsPost[] =
+    activity.live && isSupabaseConfigured
+      ? activity.media.length
+        ? activity.media
+        : posts.filter((item) => Boolean(item.image || item.video))
+      : seedPosts.filter((item) => Boolean(item.image || item.video));
+
+  const friendsCount = display.stats.followers ?? 0;
+  const postsCount = display.stats.posts || posts.length;
+
+  const accountEmail = user?.email || settings.email;
+  const selfMenu = SELF_MORE.map((item) => {
+    if (item.title === 'Account' && accountEmail) return { ...item, subtitle: accountEmail };
+    if (item.title === 'Privacy' && blockedChatIds.length) {
+      return { ...item, subtitle: `${blockedChatIds.length} blocked` };
+    }
+    return item;
+  });
 
   function openPhoto(kind: ProfilePhotoKind) {
     const uri = kind === 'avatar' ? display.avatarUri : display.coverImage;
-    if (!uri) return;
+    if (!uri) {
+      if (isSelf) setPhotoSheet(kind);
+      return;
+    }
     setPhotoView({ kind, uri });
+  }
+
+  function openPost(postId: string) {
+    router.push({ pathname: '/news/[id]', params: { id: postId } });
+  }
+
+  function openConnections() {
+    const id = liveUserId || display.id;
+    if (!id) return;
+    router.push({ pathname: '/connections/[id]', params: { id, tab: 'followers' } });
   }
 
   async function shareProfile() {
@@ -117,34 +215,10 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
       ? `${display.name} (@${handle}) on Worldgist\n${url}`
       : `${display.name} on Worldgist`;
     try {
-      await Share.share({
-        message,
-        url: url || undefined,
-        title: display.name,
-      });
+      await Share.share({ message, url: url || undefined, title: display.name });
     } catch {
       Alert.alert('Share', 'Could not open the share sheet.');
     }
-  }
-
-  function openContactInfo() {
-    if (!liveUserId) return;
-    const existing = findConversationForPeer(liveUserId);
-    if (existing) {
-      router.push({ pathname: '/contact/[id]', params: { id: existing.conversationId, peer: liveUserId } });
-      return;
-    }
-    openMessage();
-  }
-
-  function openSharedMedia() {
-    if (!liveUserId) return;
-    const existing = findConversationForPeer(liveUserId);
-    if (existing) {
-      router.push({ pathname: '/contact/shared/[id]', params: { id: existing.conversationId } });
-      return;
-    }
-    openMessage();
   }
 
   function openMessage() {
@@ -169,347 +243,475 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
     });
   }
 
-  function placeCall(video: boolean) {
-    void startCall({
-      name: display.name,
-      initials: display.initials,
-      color: display.color,
-      video,
-      chatId,
-      avatar: display.avatarUri,
-    });
+  function friendErrorMessage(result: { status: string; error?: { message?: string } | null }, fallback: string) {
+    return result.error?.message || fallback;
   }
 
-  const accountEmail = user?.email || settings.email;
-  const selfMenu = SELF_MORE.map((item) => {
-    if (item.title === 'Account' && accountEmail) {
-      return { ...item, subtitle: accountEmail };
+  async function sendFriendRequest() {
+    const id = liveUserId || display.id;
+    if (!id || friendBusy || blocked) return;
+    setFriendBusy(true);
+    const prev = friendStatus;
+    try {
+      if (!isSupabaseConfigured) {
+        setFriendStatus('outgoing');
+        return;
+      }
+      setFriendStatus('outgoing');
+      const result = await followUser(id);
+      if (result.status === 'error') {
+        setFriendStatus(prev);
+        Alert.alert('Friends', friendErrorMessage(result, 'Could not send that friend request.'));
+        return;
+      }
+      setFriendStatus(result.data?.status ?? 'outgoing');
+      setFriendRequestId(result.data?.requestId);
+    } catch (error) {
+      setFriendStatus(prev);
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not send that friend request.'));
+    } finally {
+      setFriendBusy(false);
     }
-    if (item.title === 'Privacy' && blockedChatIds.length) {
-      return { ...item, subtitle: `${blockedChatIds.length} blocked` };
-    }
-    if (item.title === 'Help') {
-      return { ...item, subtitle: 'Support' };
-    }
-    return item;
-  });
-  useEffect(() => {
-    if (isSelf || !conversationId || !user?.id) {
-      setChatMedia([]);
-      setMediaCount(0);
-      return;
-    }
-    let alive = true;
-    void Promise.all([
-      fetchConversationMedia(conversationId, user.id, 9),
-      countConversationMedia(conversationId, user.id),
-    ]).then(([items, count]) => {
-      if (!alive) return;
-      setChatMedia(items);
-      setMediaCount(count);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [conversationId, isSelf, user?.id]);
+  }
 
-  useEffect(() => {
-    if (isSelf || !liveUserId) {
-      setSeenLine('');
-      return;
+  async function cancelFriendRequest() {
+    const id = liveUserId || display.id;
+    if (!id || friendBusy || blocked) return;
+    setFriendBusy(true);
+    const prev = friendStatus;
+    const prevRequestId = friendRequestId;
+    try {
+      if (!isSupabaseConfigured) {
+        setFriendStatus('none');
+        setFriendRequestId(undefined);
+        return;
+      }
+      setFriendStatus('none');
+      const result = await cancelOutgoingFriendRequest(id);
+      if (result.status === 'error') {
+        setFriendStatus(prev);
+        setFriendRequestId(prevRequestId);
+        Alert.alert('Friends', friendErrorMessage(result, 'Could not cancel that friend request.'));
+        return;
+      }
+      setFriendStatus(result.data?.status ?? 'none');
+      setFriendRequestId(undefined);
+    } catch (error) {
+      setFriendStatus(prev);
+      setFriendRequestId(prevRequestId);
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not cancel that friend request.'));
+    } finally {
+      setFriendBusy(false);
     }
-    let alive = true;
-    void fetchLastSeenAt(liveUserId).then((iso) => {
-      if (alive) setSeenLine(lastSeenLine(iso));
-    });
-    return () => {
-      alive = false;
-    };
-  }, [isSelf, liveUserId]);
+  }
+
+  async function confirmIncomingRequest() {
+    const id = liveUserId || display.id;
+    if (!id || friendBusy || blocked) return;
+    setFriendBusy(true);
+    const prev = friendStatus;
+    const prevRequestId = friendRequestId;
+    try {
+      if (!isSupabaseConfigured) {
+        setFriendStatus('friends');
+        setFriendRequestId(undefined);
+        return;
+      }
+      setFriendStatus('friends');
+      const result = await confirmFriendRequestFromUser(id);
+      if (result.status === 'error') {
+        setFriendStatus(prev);
+        setFriendRequestId(prevRequestId);
+        Alert.alert('Friends', friendErrorMessage(result, 'Could not confirm that friend request.'));
+        return;
+      }
+      setFriendStatus(result.data?.status ?? 'friends');
+      setFriendRequestId(undefined);
+    } catch (error) {
+      setFriendStatus(prev);
+      setFriendRequestId(prevRequestId);
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
+    } finally {
+      setFriendBusy(false);
+    }
+  }
+
+  async function deleteIncomingRequest() {
+    const id = liveUserId || display.id;
+    if (!id || friendBusy || blocked) return;
+    setFriendBusy(true);
+    const prev = friendStatus;
+    const prevRequestId = friendRequestId;
+    try {
+      if (!isSupabaseConfigured) {
+        setFriendStatus('none');
+        setFriendRequestId(undefined);
+        return;
+      }
+      setFriendStatus('none');
+      const result = await deleteFriendRequestFromUser(id);
+      if (result.status === 'error') {
+        setFriendStatus(prev);
+        setFriendRequestId(prevRequestId);
+        Alert.alert('Friends', friendErrorMessage(result, 'Could not delete that friend request.'));
+        return;
+      }
+      setFriendStatus(result.data?.status ?? 'none');
+      setFriendRequestId(undefined);
+    } catch (error) {
+      setFriendStatus(prev);
+      setFriendRequestId(prevRequestId);
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not delete that friend request.'));
+    } finally {
+      setFriendBusy(false);
+    }
+  }
+
+  async function unfriend() {
+    const id = liveUserId || display.id;
+    if (!id || friendBusy || blocked) return;
+    setFriendBusy(true);
+    const prev = friendStatus;
+    try {
+      if (!isSupabaseConfigured) {
+        setFriendStatus('none');
+        return;
+      }
+      setFriendStatus('none');
+      const result = await unfollowUser(id);
+      if (result.status === 'error') {
+        setFriendStatus(prev);
+        Alert.alert('Friends', friendErrorMessage(result, 'Could not unfriend.'));
+        return;
+      }
+      setFriendStatus(result.data?.status ?? 'none');
+      setFriendRequestId(undefined);
+    } catch (error) {
+      setFriendStatus(prev);
+      Alert.alert('Friends', toSafeUserMessage(error, 'Could not unfriend.'));
+    } finally {
+      setFriendBusy(false);
+    }
+  }
+
+  function onFriendsButtonPress() {
+    Alert.alert(display.name, 'You are friends on Worldgist.', [
+      {
+        text: 'Unfriend',
+        style: 'destructive',
+        onPress: () => void unfriend(),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  function onPrimaryFriendPress() {
+    if (friendStatus === 'none') void sendFriendRequest();
+    else if (friendStatus === 'outgoing') void cancelFriendRequest();
+    else if (friendStatus === 'friends') onFriendsButtonPress();
+  }
+
+  const friendLabel =
+    friendStatus === 'friends'
+      ? 'Friends'
+      : friendStatus === 'outgoing'
+        ? 'Cancel request'
+        : 'Add friend';
+
+  const friendIcon: keyof typeof Ionicons.glyphMap =
+    friendStatus === 'friends'
+      ? 'checkmark'
+      : friendStatus === 'outgoing'
+        ? 'person-remove'
+        : 'person-add';
 
   const presence = isSelf
-    ? ''
+    ? null
     : peerOnline
-      ? 'online'
-      : seenLine || display.handle;
-  const mediaPreview = chatMedia.filter((item) => item.type === 'image' || item.type === 'video').slice(0, 3);
+      ? 'Active now'
+      : seenLine || null;
 
   return (
     <View style={styles.safe}>
-      <StatusBar style={isSelf ? 'dark' : 'light'} />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        {isSelf ? (
-          <View style={[styles.selfHeader, { paddingTop: insets.top + 8 }]}>
+      <StatusBar style="light" />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}>
+        <View style={styles.coverWrap}>
+          <Pressable
+            onPress={() => openPhoto('cover')}
+            accessibilityLabel="Cover photo"
+            style={[styles.cover, { height: COVER_H + insets.top }]}>
+            {display.coverImage ? (
+              <Image
+                source={{ uri: display.coverImage }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+              />
+            ) : (
+              <LinearGradient
+                colors={[AuthColors.primary, AuthColors.primaryDark]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
+            <View style={[styles.coverScrim, { height: insets.top + 56 }]} />
+          </Pressable>
+
+          <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
             {showBack ? (
-              <Pressable onPress={() => router.back()} style={styles.headerIcon} hitSlop={8}>
-                <Ionicons name="arrow-back" size={22} color={AuthColors.lightText} />
+              <Pressable onPress={() => router.back()} style={styles.topBtn} hitSlop={8}>
+                <Ionicons name="arrow-back" size={22} color={AuthColors.white} />
               </Pressable>
             ) : (
-              <View style={styles.headerIcon} />
+              <View style={styles.topBtn} />
             )}
-            <Text style={styles.selfTitle}>Profile</Text>
-            <Pressable onPress={() => setMoreOpen(true)} style={styles.headerIcon} hitSlop={8}>
-              <Ionicons name="ellipsis-vertical" size={20} color={AuthColors.lightText} />
-            </Pressable>
-          </View>
-        ) : (
-          <View style={[styles.contactHero, { paddingTop: insets.top + 4 }]}>
-            <View style={styles.heroBar}>
-              {showBack ? (
-                <Pressable onPress={() => router.back()} style={styles.heroBtn} hitSlop={8}>
-                  <Ionicons name="arrow-back" size={22} color={ChatUi.headerIcon} />
-                </Pressable>
-              ) : (
-                <View style={styles.heroBtn} />
-              )}
-              <View style={styles.heroActions}>
-                <Pressable onPress={() => void shareProfile()} style={styles.heroBtn} hitSlop={8}>
-                  <Ionicons name="share-social-outline" size={20} color={ChatUi.headerIcon} />
-                </Pressable>
-                <Pressable onPress={() => setMoreOpen(true)} style={styles.heroBtn} hitSlop={8}>
-                  <Ionicons name="ellipsis-vertical" size={20} color={ChatUi.headerIcon} />
-                </Pressable>
-              </View>
+            <View style={styles.topActions}>
+              <Pressable onPress={() => void shareProfile()} style={styles.topBtn} hitSlop={8}>
+                <Ionicons name="share-social-outline" size={20} color={AuthColors.white} />
+              </Pressable>
+              <Pressable onPress={() => setMoreOpen(true)} style={styles.topBtn} hitSlop={8}>
+                <Ionicons name="ellipsis-horizontal" size={22} color={AuthColors.white} />
+              </Pressable>
             </View>
+          </View>
+
+          {isSelf ? (
+            <Pressable
+              style={[styles.editCover, { top: insets.top + COVER_H - 44 }]}
+              onPress={() => setPhotoSheet('cover')}
+              accessibilityLabel="Edit cover photo">
+              <Ionicons name="camera" size={16} color={AuthColors.lightText} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.identityCard}>
+          <View style={styles.avatarRow}>
             <Pressable
               onPress={() => openPhoto('avatar')}
-              disabled={!display.avatarUri}
-              style={styles.heroAvatar}
-              accessibilityLabel="View profile photo">
+              style={styles.avatarWrap}
+              accessibilityLabel="Profile photo">
               <Avatar
                 initials={display.initials}
                 color={display.color}
-                size={128}
+                size={AVATAR}
                 uri={display.avatarUri}
                 verified={display.verified}
-                online={peerOnline}
+                online={!isSelf && peerOnline}
+                borderWidth={4}
+                borderColor={AuthColors.white}
               />
-            </Pressable>
-            <View style={styles.heroNameRow}>
-              <Text style={styles.heroName}>{display.name}</Text>
-              {verifyStatus === 'verified' ? (
-                <Ionicons name="checkmark-circle" size={18} color={ChatUi.headerIcon} />
-              ) : null}
-            </View>
-            <Text style={styles.heroSub}>{presence}</Text>
-          </View>
-        )}
-
-        {isSelf ? (
-          <>
-            <View style={styles.selfPhoto}>
-              <View style={styles.selfAvatarWrap}>
+              {isSelf ? (
                 <Pressable
-                  onPress={() => (display.avatarUri ? openPhoto('avatar') : router.push('/edit-profile'))}
-                  accessibilityLabel="View profile photo">
-                  <Avatar
-                    initials={display.initials}
-                    color={display.color}
-                    size={128}
-                    uri={display.avatarUri}
-                    verified={display.verified}
-                  />
-                </Pressable>
-                <Pressable
-                  onPress={() => router.push('/edit-profile')}
                   style={styles.camFab}
+                  onPress={() => setPhotoSheet('avatar')}
                   accessibilityLabel="Edit profile photo">
-                  <Ionicons name="camera" size={20} color={AuthColors.white} />
+                  <Ionicons name="camera" size={18} color={AuthColors.lightText} />
                 </Pressable>
-              </View>
-            </View>
-            <View style={styles.card}>
-              <WaProfileRow
-                icon="person-outline"
-                label="Name"
-                value={display.name || 'Add your name'}
-                hint="This is not your username or pin. This name will be visible to your contacts."
-                trailing="pencil-outline"
-                onPress={() => router.push('/edit-profile')}
-              />
-              <WaProfileRow
-                icon="information-circle-outline"
-                label="About"
-                value={display.bio || 'Hey there! I am using Worldgist.'}
-                trailing="pencil-outline"
-                onPress={() => router.push('/edit-profile')}
-              />
-              <WaProfileRow
-                icon="at-outline"
-                label="Username"
-                value={display.handle || '@username'}
-                last
-              />
-            </View>
-            <View style={styles.card}>
-              {selfMenu.map((item, index) => (
-                <WaProfileRow
-                  key={item.title}
-                  icon={item.icon}
-                  label={item.title}
-                  value={item.subtitle}
-                  trailing="chevron-forward"
-                  last={index === selfMenu.length - 1}
-                  onPress={() => router.push(item.route)}
-                />
-              ))}
-            </View>
-            <Pressable
-              style={styles.logout}
-              onPress={() =>
-                Alert.alert('Log out?', 'You will need to sign in again to use Worldgist.', [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Log out',
-                    style: 'destructive',
-                    onPress: () => void signOut().then(() => router.replace('/auth/login')),
-                  },
-                ])
-              }>
-              <Ionicons name="log-out-outline" size={22} color="#DC2626" />
-              <Text style={styles.logoutText}>Log out</Text>
+              ) : null}
             </Pressable>
-          </>
-        ) : (
-          <>
-            <View style={styles.actions}>
-              <WaAction
-                icon="chatbubble-outline"
-                label="Message"
-                onPress={() => void openMessage()}
-                disabled={!canMessage || blocked}
-              />
-              <WaAction icon="call-outline" label="Audio" onPress={() => placeCall(false)} disabled={blocked} />
-              <WaAction icon="videocam-outline" label="Video" onPress={() => placeCall(true)} disabled={blocked} />
-              <WaAction
-                icon="search-outline"
-                label="Search"
-                onPress={() => openContactInfo()}
-                disabled={!canMessage || blocked}
-              />
-            </View>
+          </View>
 
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>About and phone number</Text>
-              <Text style={styles.aboutText}>
-                {display.bio || 'Hey there! I am using Worldgist.'}
-              </Text>
-              {display.joined ? <Text style={styles.aboutDate}>{display.joined}</Text> : null}
-              {display.handle ? (
-                <WaProfileRow
-                  icon="at-outline"
-                  label="Username"
-                  value={display.handle}
-                  hint={VERIFICATION_LABELS[verifyStatus]}
-                  last={!display.location && !display.website}
-                />
-              ) : null}
-              {display.location ? (
-                <WaProfileRow icon="location-outline" value={display.location} last={!display.website} />
-              ) : null}
-              {display.website ? (
-                <WaProfileRow
-                  icon="link-outline"
-                  value={websiteLabel(display.website)}
-                  trailing="open-outline"
-                  last
-                  onPress={() => void Linking.openURL(websiteHref(display.website))}
-                />
+          <View style={styles.nameBlock}>
+            <View style={styles.nameRow}>
+              <Text style={styles.name}>{display.name || 'Worldgist user'}</Text>
+              {verifyStatus === 'verified' ? (
+                <Ionicons name="checkmark-circle" size={20} color={AuthColors.primary} />
               ) : null}
             </View>
+            {display.handle ? <Text style={styles.handle}>{display.handle}</Text> : null}
+            {presence ? <Text style={styles.presence}>{presence}</Text> : null}
+          </View>
 
-            <Pressable style={styles.mediaHead} onPress={() => openSharedMedia()}>
-              <Text style={styles.cardLabel}>Media, links and docs</Text>
-              <View style={styles.mediaCount}>
-                <Text style={styles.mediaCountText}>{mediaCount}</Text>
-                <Ionicons name="chevron-forward" size={16} color={AuthColors.lightMuted} />
-              </View>
-            </Pressable>
-            {mediaPreview.length ? (
-              <View style={styles.mediaCard}>
-                <View style={styles.mediaStrip}>
-                  {mediaPreview.map((item) => (
-                    <View key={item.id} style={styles.mediaThumbWrap}>
-                      {item.type === 'video' ? (
-                        <View style={styles.mediaThumbVideo}>
-                          {item.uri ? (
-                            <Image source={{ uri: item.uri }} style={styles.mediaThumb} contentFit="cover" />
-                          ) : null}
-                          <View style={styles.mediaPlay}>
-                            <Ionicons name="play" size={12} color={AuthColors.white} />
-                          </View>
-                        </View>
-                      ) : (
-                        <Image source={{ uri: item.uri }} style={styles.mediaThumb} contentFit="cover" />
-                      )}
-                    </View>
-                  ))}
-                </View>
+          {display.bio ? <Text style={styles.bio}>{display.bio}</Text> : null}
+
+          <View style={styles.metaList}>
+            {display.location ? (
+              <View style={styles.metaItem}>
+                <Ionicons name="home-outline" size={16} color="#65676B" />
+                <Text style={styles.metaText}>Lives in {display.location}</Text>
               </View>
             ) : null}
-
-            <View style={styles.card}>
-              <WaProfileRow
-                icon="notifications-off-outline"
-                value={muted ? 'Unmute notifications' : 'Mute notifications'}
-                last
-                onPress={() => {
-                  if (muted) {
-                    unmuteUser(chatId, liveUserId);
-                    Alert.alert('Unmuted', `You will receive notifications from ${display.name} again.`);
-                    return;
-                  }
-                  muteUser(chatId, liveUserId);
-                  Alert.alert('Muted', `You will no longer receive notifications from ${display.name}.`);
-                }}
-              />
-            </View>
-
-            <View style={styles.card}>
-              <WaProfileRow
-                icon="lock-closed-outline"
-                value="Encryption"
-                hint="Messages and calls are secured with Worldgist encryption. Tap to learn more."
-                last
-                onPress={() =>
-                  Alert.alert(
-                    'Encryption',
-                    'Messages and calls on Worldgist are encrypted so people outside this chat cannot read or listen to them.',
-                  )
-                }
-              />
-            </View>
-
-            <View style={styles.card}>
+            {display.website ? (
               <Pressable
-                style={styles.dangerRow}
-                onPress={() =>
-                  blocked
-                    ? (unblockUser(chatId, liveUserId), Alert.alert('Unblocked', `You unblocked ${display.name}.`))
-                    : Alert.alert(`Block ${display.name}?`, 'They will not be able to message you.', [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Block', style: 'destructive', onPress: () => blockUser(chatId, liveUserId) },
-                      ])
-                }>
-                <Ionicons name="ban-outline" size={22} color="#DC2626" />
-                <Text style={styles.dangerText}>
-                  {blocked ? 'Unblock' : 'Block'} {display.name}
+                style={styles.metaItem}
+                onPress={() => void Linking.openURL(websiteHref(display.website))}>
+                <Ionicons name="link-outline" size={16} color="#65676B" />
+                <Text style={[styles.metaText, styles.metaLink]}>
+                  {websiteLabel(display.website)}
                 </Text>
               </Pressable>
-              <Pressable
-                style={styles.dangerRow}
-                onPress={() => {
-                  if (hasReported(chatId)) {
-                    Alert.alert('Already reported', 'Worldgist is reviewing your report.');
-                    return;
-                  }
-                  setReportOpen(true);
-                }}>
-                <Ionicons name="thumbs-down-outline" size={22} color="#DC2626" />
-                <Text style={styles.dangerText}>Report {display.name}</Text>
-              </Pressable>
+            ) : null}
+            {display.joined ? (
+              <View style={styles.metaItem}>
+                <Ionicons name="time-outline" size={16} color="#65676B" />
+                <Text style={styles.metaText}>{display.joined}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.stats}>
+            <Pressable style={styles.stat} onPress={openConnections}>
+              <Text style={styles.statNum}>{formatCount(friendsCount)}</Text>
+              <Text style={styles.statLabel}>friends</Text>
+            </Pressable>
+            <Text style={styles.statDot}>·</Text>
+            <View style={styles.stat}>
+              <Text style={styles.statNum}>{formatCount(postsCount)}</Text>
+              <Text style={styles.statLabel}>posts</Text>
             </View>
-          </>
+          </View>
+
+          <ProfileActionBar>
+            {isSelf ? (
+              <>
+                <ProfileActionButton
+                  label="Add to story"
+                  icon="add-circle"
+                  primary
+                  onPress={() => {
+                    if (STATUS_FEATURES_ENABLED) openCreate();
+                    else Alert.alert('Stories', 'Stories are unavailable right now.');
+                  }}
+                />
+                <ProfileActionButton
+                  label="Edit profile"
+                  icon="create-outline"
+                  onPress={() => router.push('/edit-profile')}
+                />
+                <ProfileIconButton
+                  icon="ellipsis-horizontal"
+                  accessibilityLabel="More options"
+                  onPress={() => setMoreOpen(true)}
+                />
+              </>
+            ) : friendStatus === 'incoming' ? (
+              <>
+                <ProfileActionButton
+                  label="Confirm"
+                  icon="checkmark"
+                  primary
+                  disabled={blocked || friendBusy}
+                  onPress={() => void confirmIncomingRequest()}
+                />
+                <ProfileActionButton
+                  label="Delete"
+                  icon="close"
+                  disabled={blocked || friendBusy}
+                  onPress={() => void deleteIncomingRequest()}
+                />
+                <ProfileIconButton
+                  icon="ellipsis-horizontal"
+                  accessibilityLabel="More options"
+                  onPress={() => setMoreOpen(true)}
+                />
+              </>
+            ) : (
+              <>
+                <ProfileActionButton
+                  label={friendLabel}
+                  icon={friendIcon}
+                  primary={friendStatus === 'none'}
+                  disabled={blocked || friendBusy}
+                  onPress={onPrimaryFriendPress}
+                />
+                <ProfileActionButton
+                  label="Message"
+                  icon="chatbubble"
+                  onPress={() => void openMessage()}
+                  disabled={!canMessage || blocked}
+                />
+                <ProfileIconButton
+                  icon="ellipsis-horizontal"
+                  accessibilityLabel="More options"
+                  onPress={() => setMoreOpen(true)}
+                />
+              </>
+            )}
+          </ProfileActionBar>
+        </View>
+
+        <View style={styles.tabs}>
+          {(
+            [
+              { id: 'posts' as const, label: 'Posts' },
+              { id: 'photos' as const, label: 'Photos' },
+            ] as const
+          ).map((item) => {
+            const on = tab === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                style={[styles.tab, on && styles.tabOn]}
+                onPress={() => setTab(item.id)}>
+                <Text style={[styles.tabText, on && styles.tabTextOn]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {tab === 'posts' ? (
+          <View style={styles.feed}>
+            {isSelf ? (
+              <Pressable style={styles.compose} onPress={() => router.push('/create-post')}>
+                <Avatar
+                  initials={display.initials}
+                  color={display.color}
+                  size={40}
+                  uri={display.avatarUri}
+                />
+                <Text style={styles.composeHint}>What&apos;s on your mind?</Text>
+              </Pressable>
+            ) : null}
+
+            {activity.loading && activity.live ? (
+              <ActivityIndicator color={AuthColors.primary} style={styles.loader} />
+            ) : posts.length ? (
+              posts.map((post) => (
+                <View key={post.id} style={styles.postWrap}>
+                  <HomePostCard post={post} onPress={() => openPost(post.id)} />
+                </View>
+              ))
+            ) : (
+              <View style={styles.emptyBox}>
+                <Ionicons name="newspaper-outline" size={36} color={AuthColors.primary} />
+                <Text style={styles.emptyTitle}>No posts yet</Text>
+                <Text style={styles.emptyCopy}>
+                  {isSelf
+                    ? 'Share an update with your friends.'
+                    : `${display.name} hasn’t posted yet.`}
+                </Text>
+                {isSelf ? (
+                  <Pressable style={styles.emptyBtn} onPress={() => router.push('/create-post')}>
+                    <Text style={styles.emptyBtnText}>Create post</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+
+            {activity.cursors.posts && activity.live ? (
+              <Pressable
+                style={styles.loadMore}
+                disabled={activity.loadingMore === 'posts'}
+                onPress={() => void activity.loadMore('posts')}>
+                {activity.loadingMore === 'posts' ? (
+                  <ActivityIndicator color={AuthColors.primary} />
+                ) : (
+                  <Text style={styles.loadMoreText}>See more posts</Text>
+                )}
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <ProfileMediaGrid
+            posts={mediaPosts}
+            onOpenPost={openPost}
+            hasMore={Boolean(activity.cursors.media)}
+            loadingMore={activity.loadingMore === 'media'}
+            onLoadMore={() => void activity.loadMore('media')}
+          />
         )}
       </ScrollView>
 
@@ -525,11 +727,15 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                       setMoreOpen(false);
                       setTimeout(() => router.push(item.route), 80);
                     }}>
-                    <Text style={styles.sheetTitle}>{item.title}</Text>
+                    <Ionicons name={item.icon} size={20} color={AuthColors.lightText} />
+                    <View style={styles.sheetCopy}>
+                      <Text style={styles.sheetTitle}>{item.title}</Text>
+                      <Text style={styles.sheetSub}>{item.subtitle}</Text>
+                    </View>
                   </Pressable>
                 ))
               : [
-                  { title: 'Share', action: 'share' },
+                  { title: 'Share profile', action: 'share' },
                   { title: muted ? 'Unmute' : 'Mute', action: 'mute' },
                   { title: blocked ? 'Unblock' : 'Block', action: 'block' },
                   { title: hasReported(chatId) ? 'Reported' : 'Report', action: 'report' },
@@ -549,8 +755,19 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                         return;
                       }
                       if (item.action === 'block') {
-                        if (blocked) unblockUser(chatId, liveUserId);
-                        else blockUser(chatId, liveUserId);
+                        if (blocked) {
+                          unblockUser(chatId, liveUserId);
+                          Alert.alert('Unblocked', `You unblocked ${display.name}.`);
+                        } else {
+                          Alert.alert(`Block ${display.name}?`, 'They will not be able to message you.', [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                              text: 'Block',
+                              style: 'destructive',
+                              onPress: () => blockUser(chatId, liveUserId),
+                            },
+                          ]);
+                        }
                         return;
                       }
                       if (hasReported(chatId)) {
@@ -576,7 +793,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                   Alert.alert('Log out?', 'You will need to sign in again to use Worldgist.', [
                     { text: 'Cancel', style: 'cancel' },
                     {
-                      text: 'Log Out',
+                      text: 'Log out',
                       style: 'destructive',
                       onPress: () => void signOut().then(() => router.replace('/auth/login')),
                     },
@@ -591,6 +808,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
           </Pressable>
         </Pressable>
       </Modal>
+
       {!isSelf ? (
         <ReportSheet
           visible={reportOpen}
@@ -603,13 +821,26 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
           }}
         />
       ) : null}
+
       <ProfilePhotoViewer
         visible={Boolean(photoView)}
         kind={photoView?.kind ?? 'avatar'}
         uri={photoView?.uri ?? ''}
         name={display.name}
         onClose={() => setPhotoView(null)}
+        onEdit={
+          isSelf
+            ? () => {
+                const kind = photoView?.kind ?? 'avatar';
+                setPhotoView(null);
+                setTimeout(() => setPhotoSheet(kind), 200);
+              }
+            : undefined
+        }
       />
+      {isSelf ? (
+        <ProfilePhotoUpload sheetKind={photoSheet} onCloseSheet={() => setPhotoSheet(null)} />
+      ) : null}
     </View>
   );
 }
@@ -617,205 +848,260 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: AuthColors.lightFill,
+    backgroundColor: '#F0F2F5',
   },
   content: {
     paddingBottom: 40,
   },
-  selfHeader: {
+  coverWrap: {
+    position: 'relative',
+    backgroundColor: AuthColors.primaryDark,
+  },
+  cover: {
+    width: '100%',
+    overflow: 'hidden',
+  },
+  coverScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingBottom: 8,
+    paddingHorizontal: 6,
+  },
+  topActions: {
+    flexDirection: 'row',
+  },
+  topBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    marginHorizontal: 4,
+  },
+  editCover: {
+    position: 'absolute',
+    right: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: AuthColors.white,
-  },
-  selfTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: AuthColors.lightText,
-  },
-  headerIcon: {
-    width: 44,
-    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(0,0,0,0.1)',
   },
-  contactHero: {
-    backgroundColor: ChatUi.header,
-    alignItems: 'center',
-    paddingBottom: 22,
+  identityCard: {
+    backgroundColor: AuthColors.white,
+    marginTop: -48,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    paddingBottom: 4,
+    borderBottomWidth: 8,
+    borderBottomColor: '#F0F2F5',
   },
-  heroBar: {
-    alignSelf: 'stretch',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
+  avatarRow: {
+    paddingHorizontal: 12,
+    marginTop: -AVATAR / 2 + 8,
   },
-  heroActions: {
-    flexDirection: 'row',
+  avatarWrap: {
+    width: AVATAR,
+    height: AVATAR,
+    borderRadius: AVATAR / 2,
   },
-  heroBtn: {
-    width: 44,
-    height: 44,
+  camFab: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E4E6EB',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: AuthColors.white,
   },
-  heroAvatar: {
-    marginTop: 4,
+  nameBlock: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
   },
-  heroNameRow: {
-    marginTop: 14,
+  nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  heroName: {
-    fontSize: 22,
-    fontWeight: '600',
-    color: ChatUi.headerIcon,
+  name: {
+    flexShrink: 1,
+    fontSize: 26,
+    fontWeight: '800',
+    color: AuthColors.lightText,
   },
-  heroSub: {
+  handle: {
+    marginTop: 2,
+    fontSize: 15,
+    color: '#65676B',
+  },
+  presence: {
     marginTop: 4,
     fontSize: 14,
-    color: 'rgba(255,255,255,0.82)',
+    fontWeight: '600',
+    color: AuthColors.success,
   },
-  selfPhoto: {
+  bio: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    fontSize: 15,
+    lineHeight: 21,
+    color: AuthColors.lightText,
+  },
+  metaList: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 6,
+  },
+  metaItem: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 20,
-    paddingBottom: 8,
+    gap: 8,
+  },
+  metaText: {
+    flex: 1,
+    fontSize: 14,
+    color: '#65676B',
+  },
+  metaLink: {
+    color: AuthColors.primary,
+    fontWeight: '600',
+  },
+  stats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
+    gap: 4,
+  },
+  stat: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  statNum: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: AuthColors.lightText,
+  },
+  statLabel: {
+    fontSize: 15,
+    color: '#65676B',
+  },
+  statDot: {
+    fontSize: 15,
+    color: '#65676B',
+    marginHorizontal: 2,
+  },
+  tabs: {
+    flexDirection: 'row',
+    backgroundColor: AuthColors.white,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(0,0,0,0.1)',
+    marginBottom: 8,
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 3,
+    borderBottomColor: 'transparent',
+  },
+  tabOn: {
+    borderBottomColor: AuthColors.primary,
+  },
+  tabText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#65676B',
+  },
+  tabTextOn: {
+    color: AuthColors.primary,
+  },
+  feed: {
+    gap: 8,
+  },
+  compose: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: AuthColors.white,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  composeHint: {
+    flex: 1,
+    fontSize: 16,
+    color: '#65676B',
+  },
+  postWrap: {
     backgroundColor: AuthColors.white,
   },
-  selfAvatarWrap: {
-    width: 128,
-    height: 128,
+  loader: {
+    marginVertical: 28,
   },
-  camFab: {
-    position: 'absolute',
-    right: 2,
-    bottom: 2,
-    width: 40,
+  loadMore: {
+    marginVertical: 12,
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  loadMoreText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: AuthColors.primary,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    backgroundColor: AuthColors.white,
+    paddingHorizontal: 28,
+    paddingVertical: 40,
+  },
+  emptyTitle: {
+    marginTop: 12,
+    fontSize: 18,
+    fontWeight: '700',
+    color: AuthColors.lightText,
+  },
+  emptyCopy: {
+    marginTop: 8,
+    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#65676B',
+  },
+  emptyBtn: {
+    marginTop: 16,
     height: 40,
-    borderRadius: 20,
+    paddingHorizontal: 18,
+    borderRadius: 8,
     backgroundColor: AuthColors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: AuthColors.white,
   },
-  card: {
-    marginTop: 10,
-    backgroundColor: AuthColors.white,
-  },
-  cardLabel: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    fontSize: 13,
-    fontWeight: '600',
-    color: AuthColors.primary,
-  },
-  aboutText: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    fontSize: 16,
-    color: AuthColors.lightText,
-    lineHeight: 22,
-  },
-  aboutDate: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 14,
-    fontSize: 13,
-    color: AuthColors.lightMuted,
-  },
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'space-evenly',
-    paddingVertical: 18,
-    backgroundColor: AuthColors.white,
-  },
-  mediaHead: {
-    marginTop: 10,
-    backgroundColor: AuthColors.white,
-    paddingBottom: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingRight: 12,
-  },
-  mediaCard: {
-    backgroundColor: AuthColors.white,
-    paddingBottom: 8,
-    paddingHorizontal: 16,
-  },
-  mediaStrip: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  mediaThumbWrap: {
-    flex: 1,
-    aspectRatio: 1,
-    borderRadius: 6,
-    overflow: 'hidden',
-    backgroundColor: AuthColors.lightFill,
-  },
-  mediaThumb: {
-    width: '100%',
-    height: '100%',
-  },
-  mediaThumbVideo: {
-    flex: 1,
-    position: 'relative',
-  },
-  mediaPlay: {
-    position: 'absolute',
-    left: 8,
-    bottom: 8,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingLeft: 2,
-  },
-  mediaCount: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingTop: 12,
-  },
-  mediaCountText: {
-    fontSize: 13,
-    color: AuthColors.lightMuted,
-  },
-  dangerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-  },
-  dangerText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#DC2626',
-  },
-  logout: {
-    marginTop: 16,
-    marginHorizontal: 16,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: AuthColors.white,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  logoutText: {
-    fontSize: 16,
+  emptyBtnText: {
+    color: AuthColors.white,
     fontWeight: '700',
-    color: '#DC2626',
+    fontSize: 15,
   },
   sheetOverlay: {
     flex: 1,
@@ -830,13 +1116,24 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   sheetRow: {
-    paddingHorizontal: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
     paddingVertical: 14,
+  },
+  sheetCopy: {
+    flex: 1,
   },
   sheetTitle: {
     fontSize: 16,
     fontWeight: '600',
     color: AuthColors.lightText,
+  },
+  sheetSub: {
+    marginTop: 2,
+    fontSize: 13,
+    color: '#65676B',
   },
   sheetDanger: {
     fontSize: 16,
@@ -844,6 +1141,7 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
   sheetCancel: {
+    flex: 1,
     fontSize: 16,
     fontWeight: '700',
     color: AuthColors.lightMuted,

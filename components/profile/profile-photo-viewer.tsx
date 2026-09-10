@@ -1,4 +1,4 @@
-import { XColors } from '@/constants/x-ui';
+import { AuthColors } from '@/constants/auth';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
@@ -13,12 +13,20 @@ type ProfilePhotoViewerProps = {
   uri: string;
   name?: string;
   onClose: () => void;
+  onEdit?: () => void;
 };
 
-export function ProfilePhotoViewer({ visible, kind, uri, name, onClose }: ProfilePhotoViewerProps) {
+export function ProfilePhotoViewer({
+  visible,
+  kind,
+  uri,
+  name,
+  onClose,
+  onEdit,
+}: ProfilePhotoViewerProps) {
   if (!visible) return null;
 
-  const title = kind === 'cover' ? 'Cover photo' : name || 'Profile photo';
+  const title = kind === 'cover' ? 'Cover photo' : name || 'Profile picture';
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -26,12 +34,18 @@ export function ProfilePhotoViewer({ visible, kind, uri, name, onClose }: Profil
         <StatusBar style="light" />
         <SafeAreaView style={styles.top} edges={['top']}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn} accessibilityLabel="Close">
-            <Ionicons name="close" size={24} color={XColors.background} />
+            <Ionicons name="close" size={24} color={AuthColors.white} />
           </Pressable>
           <Text style={styles.title} numberOfLines={1}>
             {title}
           </Text>
-          <View style={styles.closeSpacer} />
+          {onEdit ? (
+            <Pressable onPress={onEdit} hitSlop={10} style={styles.closeBtn} accessibilityLabel="Edit">
+              <Ionicons name="create-outline" size={22} color={AuthColors.white} />
+            </Pressable>
+          ) : (
+            <View style={styles.closeSpacer} />
+          )}
         </SafeAreaView>
 
         <View style={styles.stage}>
@@ -73,22 +87,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
-    color: XColors.background,
+    color: AuthColors.white,
   },
   stage: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingBottom: 24,
   },
   image: {
     width: '100%',
-    height: '100%',
+    height: '78%',
   },
   avatarImage: {
-    maxWidth: 360,
-    maxHeight: 360,
+    width: '88%',
     aspectRatio: 1,
+    height: undefined,
+    borderRadius: 999,
   },
 });

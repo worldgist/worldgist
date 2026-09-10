@@ -1,6 +1,7 @@
 import { isRunningInExpoGo } from 'expo';
 import Constants from 'expo-constants';
 import { AppState, Platform } from 'react-native';
+import { presentInAppBanner } from '@/lib/in-app-banner';
 import { logError } from '@/lib/log';
 import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
 
@@ -12,8 +13,12 @@ export type PushPayload = {
   actorColor?: string;
   actorAvatar?: string;
   postId?: string;
+  commentId?: string;
+  parentCommentId?: string;
+  replyId?: string;
   conversationId?: string;
   callId?: string;
+  requestId?: string;
   video?: string;
 };
 
@@ -33,6 +38,7 @@ type DeviceModule = typeof import('expo-device');
 
 let notifications: NotificationsModule | null | undefined;
 let device: DeviceModule | null | undefined;
+let configured = false;
 
 const EAS_PROJECT_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -48,24 +54,53 @@ function errorMessage(error: unknown) {
 
 function isExpectedPushSetupError(error: unknown) {
   const message = errorMessage(error);
-  return /projectId/i.test(message) || /Expo Go/i.test(message) || /not available/i.test(message);
+  return (
+    /projectId/i.test(message) ||
+    /Expo Go/i.test(message) ||
+    /not available/i.test(message) ||
+    /remote notifications/i.test(message) ||
+    /development build/i.test(message)
+  );
 }
 
-function pushSupportedHere() {
-  // Remote push was removed from Expo Go in SDK 53+.
+/** Remote Expo push tokens — unavailable in Expo Go on Android (SDK 53+). */
+function remotePushSupportedHere() {
   return Platform.OS !== 'web' && !isRunningInExpoGo();
+}
+
+/**
+ * Native local notifications.
+ * On Android Expo Go, requiring expo-notifications throws (push auto-registration),
+ * so we skip the module and use an in-app banner instead.
+ */
+function nativeNotificationsSupportedHere() {
+  if (Platform.OS === 'web') return false;
+  if (Platform.OS === 'android' && isRunningInExpoGo()) return false;
+  return true;
+}
+
+/** Public aliases kept for hot reload / older call sites. */
+export function localNotificationsSupportedHere() {
+  return nativeNotificationsSupportedHere();
+}
+
+export function notificationsSupportedHere() {
+  return nativeNotificationsSupportedHere();
 }
 
 function loadNotifications() {
   if (notifications !== undefined) return notifications;
-  if (!pushSupportedHere()) {
+  if (!nativeNotificationsSupportedHere()) {
     notifications = null;
     return null;
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     notifications = require('expo-notifications') as NotificationsModule;
-  } catch {
+  } catch (caught) {
+    if (!isExpectedPushSetupError(caught)) {
+      logError('api', caught, { action: 'load_notifications' });
+    }
     notifications = null;
   }
   return notifications;
@@ -86,8 +121,12 @@ function loadDevice() {
   return device;
 }
 
+export function isRemotePushAvailable() {
+  return Boolean(remotePushSupportedHere() && loadNotifications() && loadDevice()?.isDevice && projectId());
+}
+
 export function isPushAvailable() {
-  return Boolean(loadNotifications() && loadDevice()?.isDevice && projectId());
+  return isRemotePushAvailable();
 }
 
 function projectId() {
@@ -114,19 +153,66 @@ export function parsePushData(value: unknown): PushPayload | null {
     actorColor: typeof rec.actorColor === 'string' ? rec.actorColor : undefined,
     actorAvatar: typeof rec.actorAvatar === 'string' ? rec.actorAvatar : undefined,
     postId: typeof rec.postId === 'string' ? rec.postId : undefined,
+    commentId: typeof rec.commentId === 'string' ? rec.commentId : undefined,
+    parentCommentId: typeof rec.parentCommentId === 'string' ? rec.parentCommentId : undefined,
+    replyId: typeof rec.replyId === 'string' ? rec.replyId : undefined,
     conversationId: typeof rec.conversationId === 'string' ? rec.conversationId : undefined,
     callId: typeof rec.callId === 'string' ? rec.callId : undefined,
+    requestId: typeof rec.requestId === 'string' ? rec.requestId : undefined,
     video: typeof rec.video === 'string' ? rec.video : undefined,
   };
 }
 
+async function ensureAndroidChannels(Notifications: NotificationsModule) {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync('default', {
+    name: 'Worldgist',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'default',
+  });
+  await Notifications.setNotificationChannelAsync('messages', {
+    name: 'Messages',
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'default',
+    vibrationPattern: [0, 250, 250, 250],
+  });
+  await Notifications.setNotificationChannelAsync('calls', {
+    name: 'Calls',
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'default',
+    vibrationPattern: [0, 250, 250, 250],
+  });
+}
+
 export async function configurePush() {
-  const Notifications = loadNotifications();
-  if (!Notifications) return;
-  Notifications.setNotificationHandler({
-    handleNotification: async (notification) => {
-      const data = parsePushData(notification.request.content.data);
-      if (data?.kind === 'call') {
+  try {
+    const Notifications = loadNotifications();
+    if (!Notifications || configured) return;
+    Notifications.setNotificationHandler({
+      handleNotification: async (notification) => {
+        const data = parsePushData(notification.request.content.data);
+        if (data?.kind === 'call') {
+          return {
+            shouldShowAlert: true,
+            shouldPlaySound: true,
+            shouldSetBadge: true,
+            shouldShowBanner: true,
+            shouldShowList: true,
+          };
+        }
+        const sameChat =
+          data?.kind === 'message' &&
+          Boolean(data.conversationId) &&
+          data.conversationId === getOpenChatForPush();
+        if (sameChat) {
+          return {
+            shouldShowAlert: false,
+            shouldPlaySound: false,
+            shouldSetBadge: true,
+            shouldShowBanner: false,
+            shouldShowList: false,
+          };
+        }
         return {
           shouldShowAlert: true,
           shouldPlaySound: true,
@@ -134,88 +220,24 @@ export async function configurePush() {
           shouldShowBanner: true,
           shouldShowList: true,
         };
-      }
-      if (data?.kind === 'message' && AppState.currentState === 'active') {
-        return {
-          shouldShowAlert: false,
-          shouldPlaySound: false,
-          shouldSetBadge: true,
-          shouldShowBanner: false,
-          shouldShowList: false,
-        };
-      }
-      const sameChat =
-        data?.kind === 'message' &&
-        Boolean(data.conversationId) &&
-        data.conversationId === getOpenChatForPush();
-      const show = !sameChat;
-      return {
-        shouldShowAlert: show,
-        shouldPlaySound: show,
-        shouldSetBadge: true,
-        shouldShowBanner: show,
-        shouldShowList: show,
-      };
-    },
-  });
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'Worldgist',
-      importance: Notifications.AndroidImportance.HIGH,
-      sound: 'default',
+      },
     });
-    await Notifications.setNotificationChannelAsync('messages', {
-      name: 'Messages',
-      importance: Notifications.AndroidImportance.MAX,
-      sound: 'default',
-      vibrationPattern: [0, 250, 250, 250],
-    });
-    await Notifications.setNotificationChannelAsync('calls', {
-      name: 'Calls',
-      importance: Notifications.AndroidImportance.MAX,
-      sound: 'default',
-      vibrationPattern: [0, 250, 250, 250],
-    });
+    await ensureAndroidChannels(Notifications);
+    configured = true;
+  } catch (caught) {
+    if (!isExpectedPushSetupError(caught)) {
+      logError('api', caught, { action: 'configure_push' });
+    }
+    notifications = null;
   }
 }
 
-export async function presentLocalNotification(input: {
-  title: string;
-  body: string;
-  channelId?: 'messages' | 'calls' | 'default';
-  data?: PushPayload;
-}) {
-  const Notifications = loadNotifications();
-  if (!Notifications) return;
-  await Notifications.scheduleNotificationAsync({
-    content: {
-      title: input.title,
-      body: input.body,
-      sound: 'default',
-      data: input.data ?? {},
-      ...(Platform.OS === 'android'
-        ? { android: { channelId: input.channelId ?? 'default' } }
-        : {}),
-    },
-    trigger: null,
-  });
-}
-
-export async function registerPushToken() {
+export async function ensureNotificationPermission() {
   try {
-    if (!pushSupportedHere() || !isSupabaseConfigured) return null;
-    const id = projectId();
-    // Empty app.json placeholder must never reach Expo push APIs.
-    if (!id) {
-      logError('api', new Error('Missing EAS projectId for push tokens'), {
-        action: 'register_push_token',
-      });
-      return null;
-    }
     const Notifications = loadNotifications();
-    const Device = loadDevice();
-    if (!Notifications || !Device?.isDevice) return null;
+    if (!Notifications) return false;
     await configurePush();
+    await ensureAndroidChannels(Notifications);
     const existing = await Notifications.getPermissionsAsync();
     let granted =
       existing.granted || existing.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
@@ -229,6 +251,78 @@ export async function registerPushToken() {
       });
       granted = asked.granted || asked.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
     }
+    return granted;
+  } catch (caught) {
+    if (!isExpectedPushSetupError(caught)) {
+      logError('api', caught, { action: 'notification_permission' });
+    }
+    return false;
+  }
+}
+
+export async function presentLocalNotification(input: {
+  title: string;
+  body: string;
+  channelId?: 'messages' | 'calls' | 'default';
+  data?: PushPayload;
+}) {
+  const Notifications = loadNotifications();
+  if (!Notifications) {
+    // Android Expo Go: native module throws on import — use in-app banner.
+    presentInAppBanner({
+      title: input.title,
+      body: input.body,
+      data: input.data,
+    });
+    return;
+  }
+  try {
+    const allowed = await ensureNotificationPermission();
+    if (!allowed) {
+      presentInAppBanner({
+        title: input.title,
+        body: input.body,
+        data: input.data,
+      });
+      return;
+    }
+    await ensureAndroidChannels(Notifications);
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: input.title,
+        body: input.body,
+        sound: 'default',
+        data: input.data ?? {},
+        ...(Platform.OS === 'android' ? { channelId: input.channelId ?? 'messages' } : {}),
+      },
+      trigger: null,
+    });
+  } catch (caught) {
+    if (!isExpectedPushSetupError(caught)) {
+      logError('api', caught, { action: 'present_local_notification' });
+    }
+    presentInAppBanner({
+      title: input.title,
+      body: input.body,
+      data: input.data,
+    });
+  }
+}
+
+export async function registerPushToken() {
+  try {
+    if (!remotePushSupportedHere() || !isSupabaseConfigured) return null;
+    const id = projectId();
+    if (!id) {
+      logError('api', new Error('Missing EAS projectId for push tokens'), {
+        action: 'register_push_token',
+      });
+      return null;
+    }
+    const Notifications = loadNotifications();
+    const Device = loadDevice();
+    if (!Notifications || !Device?.isDevice) return null;
+    const granted = await ensureNotificationPermission();
     if (!granted) return null;
     const token = (await Notifications.getExpoPushTokenAsync({ projectId: id })).data;
     if (!token) return null;
@@ -259,35 +353,44 @@ export async function unregisterPushToken(token?: string | null) {
 let handledLaunchResponse = false;
 
 export function subscribePushResponse(onOpen: (payload: PushPayload) => void) {
-  if (!pushSupportedHere() || !projectId()) return () => undefined;
+  if (!nativeNotificationsSupportedHere()) return () => undefined;
   const Notifications = loadNotifications();
   if (!Notifications) return () => undefined;
-  const response = Notifications.addNotificationResponseReceivedListener((event) => {
-    const payload = parsePushData(event.notification.request.content.data);
-    if (payload) onOpen(payload);
-  });
-  if (!handledLaunchResponse) {
-    handledLaunchResponse = true;
-    void Notifications.getLastNotificationResponseAsync().then((last) => {
-      const payload = parsePushData(last?.notification.request.content.data);
+  try {
+    const response = Notifications.addNotificationResponseReceivedListener((event) => {
+      const payload = parsePushData(event.notification.request.content.data);
       if (payload) onOpen(payload);
     });
+    if (!handledLaunchResponse) {
+      handledLaunchResponse = true;
+      void Notifications.getLastNotificationResponseAsync()
+        .then((last) => {
+          const payload = parsePushData(last?.notification.request.content.data);
+          if (payload) onOpen(payload);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      response.remove();
+    };
+  } catch {
+    return () => undefined;
   }
-  return () => {
-    response.remove();
-  };
 }
 
-/** Fires when a push arrives while the app is open (foreground). */
 export function subscribePushReceived(onReceive: (payload: PushPayload) => void) {
-  if (!pushSupportedHere() || !projectId()) return () => undefined;
+  if (!nativeNotificationsSupportedHere()) return () => undefined;
   const Notifications = loadNotifications();
   if (!Notifications) return () => undefined;
-  const received = Notifications.addNotificationReceivedListener((event) => {
-    const payload = parsePushData(event.notification.request.content.data);
-    if (payload) onReceive(payload);
-  });
-  return () => {
-    received.remove();
-  };
+  try {
+    const received = Notifications.addNotificationReceivedListener((event) => {
+      const payload = parsePushData(event.notification.request.content.data);
+      if (payload) onReceive(payload);
+    });
+    return () => {
+      received.remove();
+    };
+  } catch {
+    return () => undefined;
+  }
 }

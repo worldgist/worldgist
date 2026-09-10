@@ -28,7 +28,7 @@ function WebMedia({ stream, muted, mirror, style }: CallMediaProps) {
     muted: Boolean(muted),
     ref: node,
     style: [
-      StyleSheet.absoluteFillObject,
+      StyleSheet.absoluteFill,
       { objectFit: 'cover', transform: mirror ? 'scaleX(-1)' : undefined },
       style,
     ],

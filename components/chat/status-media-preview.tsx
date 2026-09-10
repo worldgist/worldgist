@@ -52,6 +52,7 @@ function PreviewVideo({ uri }: { uri: string }) {
   );
 }
 
+/** Facebook-style media story preview before posting. */
 export function StatusMediaPreview({
   visible,
   draft,
@@ -98,11 +99,12 @@ export function StatusMediaPreview({
             <Image source={{ uri: draft.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
           )
         ) : null}
-        <View style={styles.scrim} pointerEvents="none" />
+        <View style={styles.scrimTop} pointerEvents="none" />
+        <View style={styles.scrimBottom} pointerEvents="none" />
+
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={0}>
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={[styles.top, { paddingTop: topPad }]}>
             <Pressable
               onPress={close}
@@ -111,34 +113,46 @@ export function StatusMediaPreview({
               disabled={posting}>
               <Ionicons name="close" size={24} color={AuthColors.white} />
             </Pressable>
-            {counterLabel ? <Text style={styles.counter}>{counterLabel}</Text> : <View style={styles.circleSpacer} />}
+            <View style={styles.topCenter}>
+              <View style={styles.privacyChip}>
+                <Ionicons name="earth" size={13} color={AuthColors.white} />
+                <Text style={styles.privacyText}>Your story</Text>
+              </View>
+              {counterLabel ? <Text style={styles.counter}>{counterLabel}</Text> : null}
+            </View>
             <View style={styles.circleSpacer} />
           </View>
 
-          <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={styles.captionRow}>
-              <TextInput
-                value={caption}
-                onChangeText={setCaption}
-                placeholder="Add a caption…"
-                placeholderTextColor="rgba(255,255,255,0.65)"
-                style={styles.captionInput}
-                multiline
-                maxLength={700}
-                editable={!posting}
-              />
-              <Pressable
-                accessibilityLabel="Post status"
-                style={[styles.send, posting && styles.sendDisabled]}
-                disabled={posting || !draft}
-                onPress={send}>
-                {posting ? (
-                  <ActivityIndicator color={AuthColors.white} />
-                ) : (
-                  <Ionicons name="send" size={22} color={AuthColors.white} />
-                )}
-              </Pressable>
-            </View>
+          <View style={styles.spacer} />
+
+          <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+            <TextInput
+              value={caption}
+              onChangeText={setCaption}
+              placeholder="Say something about this story…"
+              placeholderTextColor="rgba(255,255,255,0.7)"
+              style={styles.captionInput}
+              multiline
+              maxLength={700}
+              editable={!posting}
+            />
+
+            <Pressable
+              accessibilityLabel="Share to story"
+              style={[styles.shareBtn, posting && styles.shareDisabled]}
+              disabled={posting || !draft}
+              onPress={send}>
+              {posting ? (
+                <ActivityIndicator color={AuthColors.white} />
+              ) : (
+                <>
+                  <Ionicons name="add-circle" size={20} color={AuthColors.white} />
+                  <Text style={styles.shareText}>
+                    {total > 1 && index < total - 1 ? 'Share & next' : 'Share to story'}
+                  </Text>
+                </>
+              )}
+            </Pressable>
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -153,22 +167,51 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
-    justifyContent: 'space-between',
   },
-  scrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.12)',
+  scrimTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 140,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  scrimBottom: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 220,
+    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   top: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
+  },
+  topCenter: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  privacyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  privacyText: {
+    color: AuthColors.white,
+    fontSize: 13,
+    fontWeight: '700',
   },
   counter: {
     color: AuthColors.white,
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
   },
   circle: {
     width: 44,
@@ -182,38 +225,41 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
   },
-  bottom: {
-    paddingHorizontal: 12,
-    paddingTop: 12,
+  spacer: {
+    flex: 1,
   },
-  captionRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 10,
-    backgroundColor: 'rgba(0,0,0,0.42)',
-    borderRadius: 28,
-    paddingLeft: 16,
-    paddingRight: 8,
-    paddingVertical: 8,
-    minHeight: 52,
+  bottom: {
+    paddingHorizontal: 14,
+    gap: 12,
   },
   captionInput: {
-    flex: 1,
+    minHeight: 48,
+    maxHeight: 110,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
     color: AuthColors.white,
     fontSize: 16,
     lineHeight: 22,
-    maxHeight: 120,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-  send: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  shareBtn: {
+    height: 48,
+    borderRadius: 10,
     backgroundColor: AuthColors.primary,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
-  sendDisabled: {
-    opacity: 0.7,
+  shareDisabled: {
+    opacity: 0.75,
+  },
+  shareText: {
+    color: AuthColors.white,
+    fontSize: 16,
+    fontWeight: '700',
   },
 });

@@ -1,9 +1,8 @@
 import {
   KIND_META,
   SEED_NOTIFICATIONS,
-  isPostNotificationKind,
+  isBellNotificationKind,
   type AppNotification,
-  type NotificationKind,
   type NotificationPrefKey,
 } from '@/constants/notifications';
 import {
@@ -15,6 +14,7 @@ import {
 import { useAuth } from '@/context/auth-context';
 import { toSafeUserMessage } from '@/lib/errors';
 import { logError } from '@/lib/log';
+import { setMessagePushEnabled } from '@/lib/message-push-gate';
 import { isLivePostId } from '@/lib/post-id';
 import { recordMetric } from '@/lib/metrics';
 import {
@@ -24,6 +24,7 @@ import {
 } from '@/lib/realtime';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import {
   createContext,
@@ -37,6 +38,8 @@ import {
 } from 'react';
 import { Alert } from 'react-native';
 
+const PREFS_KEY = 'wg:notification-prefs';
+
 const ALL_PREFS: Record<NotificationPrefKey, boolean> = {
   likes: true,
   comments: true,
@@ -44,6 +47,7 @@ const ALL_PREFS: Record<NotificationPrefKey, boolean> = {
   posts: true,
   stories: true,
   messages: true,
+  friends: true,
   trending: true,
 };
 
@@ -63,7 +67,7 @@ const NotificationsContext = createContext<NotificationsContextValue | null>(nul
 
 function seedUnread() {
   return SEED_NOTIFICATIONS.filter(
-    (item) => item.unread && item.kind !== 'message' && item.kind !== 'follow' && !isPostNotificationKind(item.kind),
+    (item) => item.unread && isBellNotificationKind(item.kind),
   ).length;
 }
 
@@ -71,7 +75,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   usePushNotifications();
   const [items, setItems] = useState<AppNotification[]>(
-    isSupabaseConfigured ? [] : SEED_NOTIFICATIONS.filter((item) => item.kind !== 'message' && item.kind !== 'follow' && !isPostNotificationKind(item.kind)),
+    isSupabaseConfigured
+      ? []
+      : SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)),
   );
   const [unreadTotal, setUnreadTotal] = useState(isSupabaseConfigured ? 0 : seedUnread());
   const [prefs, setPrefs] = useState(ALL_PREFS);
@@ -81,11 +87,43 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   /** Skip optimistic unread double-count when we already applied a local mark-read. */
   const localReadRef = useRef<Set<string>>(new Set());
 
+  useEffect(() => {
+    let alive = true;
+    void AsyncStorage.getItem(PREFS_KEY).then((raw) => {
+      if (!alive || !raw) return;
+      try {
+        const parsed = JSON.parse(raw) as Partial<Record<NotificationPrefKey, boolean>>;
+        setPrefs((current) => {
+          const next = { ...current };
+          (Object.keys(ALL_PREFS) as NotificationPrefKey[]).forEach((key) => {
+            if (typeof parsed[key] === 'boolean') next[key] = parsed[key]!;
+          });
+          return next;
+        });
+      } catch {
+        // keep defaults
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setMessagePushEnabled(prefs.messages);
+  }, [prefs.messages]);
+
   const reload = useCallback(async () => {
-    if (!isSupabaseConfigured || !user?.id) return;
+    if (!isSupabaseConfigured || !user?.id) {
+      if (!isSupabaseConfigured) {
+        setItems(SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)));
+        setUnreadTotal(seedUnread());
+      }
+      return;
+    }
     const [list, count] = await Promise.all([getNotifications(40), getUnreadNotificationCount()]);
     if (list.status === 'success') {
-      setItems(list.data.items.filter((item) => !isPostNotificationKind(item.kind)));
+      setItems(list.data.items.filter((item) => isBellNotificationKind(item.kind)));
     }
     setUnreadTotal(count);
     localReadRef.current.clear();
@@ -94,7 +132,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) {
-      setItems(isSupabaseConfigured ? [] : SEED_NOTIFICATIONS.filter((item) => item.kind !== 'message' && item.kind !== 'follow' && !isPostNotificationKind(item.kind)));
+      setItems(
+        isSupabaseConfigured
+          ? []
+          : SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)),
+      );
       setUnreadTotal(isSupabaseConfigured ? 0 : seedUnread());
       return;
     }
@@ -102,7 +144,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     void hydrateRef.current();
     return subscribeNotificationBell(myId, {
       onInsert: (row) => {
-        if (row.kind === 'message' || row.kind === 'follow' || isPostNotificationKind(row.kind as NotificationKind)) return;
+        if (row.kind === 'message' || !isBellNotificationKind(String(row.kind ?? ''))) return;
         const mapped = dbNotificationToApp(row);
         if (mapped) {
           setItems((current) => (current.some((item) => item.id === mapped.id) ? current : [mapped, ...current]));
@@ -120,7 +162,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       onUpdate: (next, prev) => {
         const mapped = dbNotificationToApp(next);
         const id = typeof next.id === 'string' ? next.id : mapped?.id;
-        if (mapped) {
+        if (mapped && isBellNotificationKind(mapped.kind)) {
           setItems((current) => {
             const index = current.findIndex((item) => item.id === mapped.id);
             if (index < 0) return [mapped, ...current];
@@ -128,6 +170,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
             copy[index] = mapped;
             return copy;
           });
+        } else if (id) {
+          setItems((current) => current.filter((item) => item.id !== id));
+        }
+        if (mapped && !isBellNotificationKind(mapped.kind)) {
+          return;
         }
         const knewOld = Object.keys(prev).length > 0;
         const wasUnread = knewOld ? notificationRowUnread(prev) : undefined;
@@ -160,11 +207,17 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [user?.id]);
 
   const visible = useMemo(
-    () => items.filter((item) => !isPostNotificationKind(item.kind) && prefs[KIND_META[item.kind].pref]),
+    () =>
+      items.filter((item) => {
+        if (!isBellNotificationKind(item.kind)) return false;
+        const meta = KIND_META[item.kind];
+        return meta ? prefs[meta.pref] : true;
+      }),
     [items, prefs],
   );
 
-  const unreadCount = isSupabaseConfigured ? unreadTotal : visible.filter((item) => item.unread).length;
+  // Badge matches what the Notifications list can show (not hidden likes/comments/etc.).
+  const unreadCount = visible.filter((item) => item.unread).length;
 
   const markRead = useCallback((id: string) => {
     const hit = itemsRef.current.find((item) => item.id === id);
@@ -237,7 +290,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const togglePref = useCallback((key: NotificationPrefKey) => {
-    setPrefs((current) => ({ ...current, [key]: !current[key] }));
+    setPrefs((current) => {
+      const next = { ...current, [key]: !current[key] };
+      void AsyncStorage.setItem(PREFS_KEY, JSON.stringify(next));
+      return next;
+    });
   }, []);
 
   const value = useMemo(

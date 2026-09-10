@@ -106,7 +106,7 @@ export default function UserProfileScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: AuthColors.white,
+    backgroundColor: '#F0F2F5',
   },
   missing: {
     padding: 24,

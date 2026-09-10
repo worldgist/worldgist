@@ -12,17 +12,45 @@ type FeedVideoProps = {
   style?: StyleProp<ViewStyle>;
 };
 
+function isImagePoster(uri?: string) {
+  if (!uri) return false;
+  const lower = uri.toLowerCase().split('?')[0];
+  if (/\.(mp4|mov|m4v|webm|m3u8)$/.test(lower)) return false;
+  return true;
+}
+
 function FeedVideoInner({ uri, poster, recyclingKey, style }: FeedVideoProps) {
   const [active, setActive] = useState(false);
+  const showPoster = isImagePoster(poster);
 
   if (active) {
-    return <InlineVideo uri={uri} style={style} autoPlay userInitiated compact />;
+    return (
+      <InlineVideo
+        uri={uri}
+        style={[styles.frame, style]}
+        autoPlay
+        userInitiated
+        defaultMuted={false}
+      />
+    );
   }
 
   return (
-    <Pressable onPress={() => setActive(true)} style={[styles.box, style]} accessibilityLabel="Play video">
-      {poster ? (
-        <FeedImage uri={poster} variant="card" recyclingKey={recyclingKey} style={StyleSheet.absoluteFill} />
+    <Pressable
+      onPress={(event) => {
+        // Prevent parent feed/card navigation from stealing the play tap.
+        event.stopPropagation?.();
+        setActive(true);
+      }}
+      style={[styles.frame, styles.box, style]}
+      accessibilityLabel="Play video">
+      {showPoster ? (
+        <FeedImage
+          uri={poster!}
+          variant="card"
+          recyclingKey={recyclingKey}
+          style={StyleSheet.absoluteFill}
+        />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.fallback]} />
       )}
@@ -38,6 +66,11 @@ function FeedVideoInner({ uri, poster, recyclingKey, style }: FeedVideoProps) {
 export const FeedVideo = memo(FeedVideoInner);
 
 const styles = StyleSheet.create({
+  frame: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    minHeight: 200,
+  },
   box: {
     overflow: 'hidden',
     backgroundColor: '#111111',
@@ -46,17 +79,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A1A1A',
   },
   playWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   play: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(17,17,17,0.72)',
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 3,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.85)',
   },
 });

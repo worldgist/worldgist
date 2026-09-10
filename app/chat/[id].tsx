@@ -454,15 +454,15 @@ export default function ChatThreadScreen() {
   const offlineLastSeen = lastSeenLine(peerLastSeenAt, chat.lastSeen || lastSeen);
   const presence = chat.isGroup
     ? showingTyping
-      ? 'Chioma is typing...'
-      : 'Chioma, you + 4'
+      ? 'Someone is typing...'
+      : 'Group chat'
     : showingTyping
-      ? 'typing...'
+      ? 'Typing...'
       : peerOnline
-        ? 'online'
+        ? 'Active now'
         : canSeeLastSeen(settings.lastSeen)
-          ? offlineLastSeen || 'last seen recently'
-          : account?.handle ?? peerProfile?.handle ?? 'Worldgist';
+          ? offlineLastSeen?.replace(/^last seen /i, 'Active ') || 'Active recently'
+          : account?.handle ?? peerProfile?.handle ?? 'Messenger';
 
   function openProfile() {
     if (!chat || openingInfoRef.current) return;
@@ -646,16 +646,16 @@ export default function ChatThreadScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} hitSlop={10} style={styles.back}>
-          <Ionicons name="arrow-back" size={22} color={ChatUi.headerIcon} />
+          <Ionicons name="arrow-back" size={24} color={ChatUi.headerIcon} />
         </Pressable>
         <Pressable style={styles.identity} onPress={openProfile}>
           <Avatar
             initials={peerProfile?.initials ?? chat.initials}
             color={peerProfile?.color ?? chat.color}
-            size={38}
+            size={36}
             uri={peerProfile?.avatarUri ?? account?.avatarUri ?? chat.avatarUri}
             group={chat.isGroup}
             verified={peerProfile?.verified || account?.verified || chat.verified}
@@ -667,7 +667,7 @@ export default function ChatThreadScreen() {
                 {contactName}
               </Text>
               {peerProfile?.verified || account?.verified || chat.verified ? (
-                <Ionicons name="checkmark-circle" size={15} color={ChatUi.headerIcon} />
+                <Ionicons name="checkmark-circle" size={15} color={AuthColors.primary} />
               ) : null}
             </View>
             <Text
@@ -687,7 +687,7 @@ export default function ChatThreadScreen() {
             }
             placeCall({ ...chat, name: contactName }, true);
           }}>
-          <Ionicons name="videocam" size={22} color={ChatUi.headerIcon} />
+          <Ionicons name="videocam" size={24} color={AuthColors.primary} />
         </Pressable>
         <Pressable
           hitSlop={8}
@@ -699,7 +699,10 @@ export default function ChatThreadScreen() {
             }
             placeCall({ ...chat, name: contactName }, false);
           }}>
-          <Ionicons name="call" size={20} color={ChatUi.headerIcon} />
+          <Ionicons name="call" size={22} color={AuthColors.primary} />
+        </Pressable>
+        <Pressable hitSlop={8} style={styles.headerIcon} onPress={openProfile}>
+          <Ionicons name="information-circle" size={24} color={AuthColors.primary} />
         </Pressable>
       </View>
 
@@ -849,13 +852,13 @@ export default function ChatThreadScreen() {
                 <Ionicons
                   name={showEmoji ? 'keypad-outline' : 'happy-outline'}
                   size={24}
-                  color={AuthColors.lightMuted}
+                  color={ChatUi.muted}
                 />
               </Pressable>
               <TextInput
                 style={styles.input}
-                placeholder={replyingTo ? 'Reply' : 'Message'}
-                placeholderTextColor={AuthColors.lightMuted}
+                placeholder={replyingTo ? 'Reply…' : 'Aa'}
+                placeholderTextColor={ChatUi.muted}
                 value={draft}
                 onChangeText={(value) => {
                   setDraft(value);
@@ -872,7 +875,7 @@ export default function ChatThreadScreen() {
                   setShowEmoji(false);
                   setShowAttach(true);
                 }}>
-                <Ionicons name="attach" size={22} color={AuthColors.lightMuted} />
+                <Ionicons name="image-outline" size={22} color={ChatUi.muted} />
               </Pressable>
               {!draft.trim() ? (
                 <Pressable
@@ -882,7 +885,7 @@ export default function ChatThreadScreen() {
                     setShowEmoji(false);
                     setShowCamera(true);
                   }}>
-                  <Ionicons name="camera-outline" size={22} color={AuthColors.lightMuted} />
+                  <Ionicons name="camera-outline" size={22} color={ChatUi.muted} />
                 </Pressable>
               ) : null}
             </View>
@@ -932,7 +935,7 @@ export default function ChatThreadScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: ChatUi.header,
+    backgroundColor: AuthColors.white,
   },
   flex: {
     flex: 1,
@@ -946,13 +949,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 4,
-    paddingVertical: 6,
-    backgroundColor: ChatUi.header,
+    paddingVertical: 8,
+    backgroundColor: AuthColors.white,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: ChatUi.divider,
     gap: 2,
   },
   back: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -960,7 +965,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   headerText: {
     flex: 1,
@@ -971,46 +976,41 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   name: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
     color: ChatUi.headerIcon,
     flexShrink: 1,
   },
   presence: {
     fontSize: 12,
-    color: 'rgba(255,255,255,0.8)',
+    color: ChatUi.headerMuted,
     fontWeight: '400',
   },
   presenceTyping: {
-    color: ChatUi.headerIcon,
+    color: AuthColors.primary,
     fontWeight: '600',
-    fontStyle: 'italic',
   },
   headerIcon: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   threadWrap: {
     flex: 1,
+    backgroundColor: ChatUi.wallpaper,
   },
   thread: {
-    paddingHorizontal: 14,
-    paddingVertical: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
   dateChip: {
     alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderRadius: 8,
-    paddingHorizontal: 10,
+    backgroundColor: AuthColors.white,
+    borderRadius: 12,
+    paddingHorizontal: 12,
     paddingVertical: 5,
     marginBottom: 14,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
-    shadowOffset: { width: 0, height: 1 },
   },
   disappearChip: {
     alignSelf: 'center',
@@ -1032,7 +1032,7 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: 12,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
     fontWeight: '600',
   },
   typingWrap: {
@@ -1049,7 +1049,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    backgroundColor: AuthColors.white,
+    backgroundColor: ChatUi.press,
     borderRadius: 12,
   },
   replyAccent: {
@@ -1068,36 +1068,39 @@ const styles = StyleSheet.create({
   },
   replySnippet: {
     fontSize: 12,
-    color: AuthColors.lightMuted,
+    color: ChatUi.muted,
     marginTop: 2,
   },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 6,
+    gap: 8,
     paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 8,
     backgroundColor: ChatUi.composerBg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: ChatUi.divider,
   },
   roundBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: ChatUi.composerSend,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 2,
   },
   inputWrap: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 40,
     maxHeight: 120,
-    borderRadius: 24,
-    backgroundColor: AuthColors.white,
+    borderRadius: 20,
+    backgroundColor: ChatUi.press,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingLeft: 10,
+    paddingLeft: 12,
     paddingRight: 10,
-    paddingVertical: 10,
+    paddingVertical: 8,
     gap: 8,
   },
   input: {

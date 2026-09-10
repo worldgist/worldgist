@@ -37,58 +37,88 @@ export function CommentRow({
   liked,
   replyCount,
   nested,
+  highlighted,
   onLike,
   onReply,
   onProfile,
   onOpenAttachment,
+  onLayout,
 }: {
   comment: PostComment;
   liked: boolean;
   replyCount?: number;
   nested?: boolean;
+  highlighted?: boolean;
   onLike: () => void;
   onReply: () => void;
   onProfile: () => void;
   onOpenAttachment: (attachment: CommentAttachment) => void;
+  onLayout?: (commentId: string, y: number, height: number) => void;
 }) {
+  const likeTotal = comment.likes + (liked ? 1 : 0);
+  const hasText = Boolean(comment.text?.trim());
+  const hasAttachment = Boolean(comment.attachment);
+
   return (
-    <View style={[styles.row, nested && styles.nested]}>
-      <Pressable onPress={onProfile}>
-        <Avatar initials={comment.initials} color={comment.color} size={nested ? 30 : 36} />
+    <View
+      style={[styles.row, nested && styles.nested, highlighted && styles.highlighted]}
+      onLayout={(event) => {
+        onLayout?.(comment.id, event.nativeEvent.layout.y, event.nativeEvent.layout.height);
+      }}>
+      <Pressable onPress={onProfile} hitSlop={4}>
+        <Avatar
+          initials={comment.initials}
+          color={comment.color}
+          size={nested ? 28 : 36}
+        />
       </Pressable>
-      <View style={styles.body}>
-        <Pressable onPress={onProfile} style={styles.meta}>
-          <Text style={styles.name}>{comment.name}</Text>
-          <Text style={styles.handleText}>
-            {comment.handle} · {comment.time}
-          </Text>
-        </Pressable>
-        {comment.text ? (
-          <MentionText text={comment.text} mentions={comment.mentions} style={styles.text} />
-        ) : null}
-        {comment.attachment ? (
-          <AttachmentPreview
-            attachment={comment.attachment}
-            onOpen={() => onOpenAttachment(comment.attachment!)}
-          />
-        ) : null}
-        <View style={styles.rowActions}>
-          <Pressable onPress={onLike} style={styles.love}>
-            <Ionicons
-              name={liked ? 'heart' : 'heart-outline'}
-              size={14}
-              color={liked ? '#E11D48' : AuthColors.lightMuted}
+
+      <View style={styles.content}>
+        {(hasText || !hasAttachment) && (
+          <View style={[styles.bubble, highlighted && styles.bubbleHighlighted]}>
+            <Pressable onPress={onProfile}>
+              <Text style={styles.name}>{comment.name}</Text>
+            </Pressable>
+            {hasText ? (
+              <MentionText text={comment.text} mentions={comment.mentions} style={styles.text} />
+            ) : null}
+          </View>
+        )}
+
+        {hasAttachment ? (
+          <View style={[styles.attachWrap, hasText && styles.attachAfterText]}>
+            {!hasText ? (
+              <Pressable onPress={onProfile} style={styles.attachName}>
+                <Text style={styles.name}>{comment.name}</Text>
+              </Pressable>
+            ) : null}
+            <AttachmentPreview
+              attachment={comment.attachment!}
+              onOpen={() => onOpenAttachment(comment.attachment!)}
             />
-            <Text style={[styles.loveCount, liked && styles.loveOn]}>
-              {formatCount(comment.likes + (liked ? 1 : 0))}
+          </View>
+        ) : null}
+
+        <View style={styles.metaRow}>
+          <Text style={styles.time}>{comment.time}</Text>
+          <Text style={styles.metaDot}>·</Text>
+          <Pressable onPress={onLike} hitSlop={8}>
+            <Text style={[styles.metaAction, liked && styles.metaLiked]}>Like</Text>
+          </Pressable>
+          <Text style={styles.metaDot}>·</Text>
+          <Pressable onPress={onReply} hitSlop={8}>
+            <Text style={styles.metaAction}>
+              Reply{replyCount && replyCount > 0 ? ` · ${replyCount}` : ''}
             </Text>
           </Pressable>
-          <Pressable onPress={onReply} hitSlop={8} style={styles.replyBtn}>
-            <Ionicons name="arrow-undo-outline" size={14} color={AuthColors.lightMuted} />
-            <Text style={styles.replyLabel}>
-              Reply{replyCount ? ` · ${replyCount}` : ''}
-            </Text>
-          </Pressable>
+          {likeTotal > 0 ? (
+            <View style={styles.likePill}>
+              <View style={styles.likeIcon}>
+                <Ionicons name="thumbs-up" size={9} color={AuthColors.white} />
+              </View>
+              <Text style={styles.likeCount}>{formatCount(likeTotal)}</Text>
+            </View>
+          ) : null}
         </View>
       </View>
     </View>
@@ -98,68 +128,103 @@ export function CommentRow({
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
-    gap: 10,
-    paddingVertical: 10,
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 6,
   },
   nested: {
-    marginLeft: 36,
+    marginLeft: 44,
+    paddingVertical: 4,
+  },
+  highlighted: {
+    borderRadius: 12,
+    backgroundColor: 'rgba(24, 119, 242, 0.08)',
+    marginHorizontal: -6,
+    paddingHorizontal: 6,
+  },
+  content: {
+    flex: 1,
+    minWidth: 0,
+  },
+  bubble: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    backgroundColor: AuthColors.lightFill,
+    borderRadius: 18,
+    paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  body: {
-    flex: 1,
-  },
-  meta: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
+  bubbleHighlighted: {
+    backgroundColor: '#E7F3FF',
   },
   name: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '700',
     color: AuthColors.lightText,
-  },
-  handleText: {
-    fontSize: 12,
-    color: AuthColors.lightMuted,
+    marginBottom: 2,
   },
   text: {
-    marginTop: 4,
     fontSize: 15,
-    lineHeight: 21,
+    lineHeight: 20,
     color: AuthColors.lightText,
   },
+  attachWrap: {
+    alignSelf: 'flex-start',
+    maxWidth: '92%',
+  },
+  attachAfterText: {
+    marginTop: 6,
+  },
+  attachName: {
+    marginBottom: 4,
+    paddingHorizontal: 4,
+  },
   fileWrap: {
-    marginTop: 8,
+    marginTop: 2,
     alignSelf: 'flex-start',
   },
-  rowActions: {
-    marginTop: 8,
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 4,
+    marginTop: 4,
   },
-  love: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  loveCount: {
+  time: {
     fontSize: 12,
     fontWeight: '600',
     color: AuthColors.lightMuted,
   },
-  loveOn: {
-    color: '#E11D48',
+  metaDot: {
+    fontSize: 12,
+    color: AuthColors.lightMuted,
   },
-  replyBtn: {
+  metaAction: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: AuthColors.lightMuted,
+  },
+  metaLiked: {
+    color: AuthColors.primary,
+  },
+  likePill: {
+    marginLeft: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
-  replyLabel: {
+  likeIcon: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: AuthColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  likeCount: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: AuthColors.lightMuted,
   },
 });

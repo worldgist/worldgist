@@ -53,15 +53,29 @@ function CallEvent({
           <Ionicons
             name={video ? 'videocam' : 'call'}
             size={18}
-            color={missed ? '#EF4444' : ChatUi.tickRead}
+            color={missed ? '#EF4444' : AuthColors.primary}
           />
         </View>
         <View style={styles.callCopy}>
-          <Text style={[styles.callTitle, missed && styles.callTitleMissed]}>{title}</Text>
-          <Text style={[styles.callDetail, missed && styles.callTitleMissed]}>{detail}</Text>
+          <Text
+            style={[
+              styles.callTitle,
+              mine && styles.callTitleMine,
+              missed && styles.callTitleMissed,
+            ]}>
+            {title}
+          </Text>
+          <Text
+            style={[
+              styles.callDetail,
+              mine && styles.callDetailMine,
+              missed && styles.callTitleMissed,
+            ]}>
+            {detail}
+          </Text>
         </View>
         <View style={styles.metaInline}>
-          <Text style={styles.time}>{message.time}</Text>
+          <Text style={[styles.time, mine && styles.timeMine]}>{message.time}</Text>
           {mine ? <MessageStatusTicks status={messageStatus(message)} /> : null}
         </View>
       </Pressable>
@@ -127,12 +141,12 @@ export function MessageBubble({
 
   const bubbleCorners = mine
     ? {
-        borderTopRightRadius: groupedWithPrev ? 8 : 18,
-        borderBottomRightRadius: groupedWithNext ? 8 : 4,
+        borderTopRightRadius: groupedWithPrev ? 6 : 18,
+        borderBottomRightRadius: groupedWithNext ? 6 : 4,
       }
     : {
-        borderTopLeftRadius: groupedWithPrev ? 8 : 18,
-        borderBottomLeftRadius: groupedWithNext ? 8 : 4,
+        borderTopLeftRadius: groupedWithPrev ? 6 : 18,
+        borderBottomLeftRadius: groupedWithNext ? 6 : 4,
       };
 
   return (
@@ -179,7 +193,7 @@ export function MessageBubble({
                 <Text style={[styles.quoteName, mine ? styles.quoteNameMine : styles.quoteNameTheirs]}>
                   {message.statusReply.authorName ?? 'Status'}
                 </Text>
-                <Text style={styles.quoteText} numberOfLines={2}>
+                <Text style={[styles.quoteText, mine && styles.quoteTextMine]} numberOfLines={2}>
                   {message.statusReply.type === 'text'
                     ? message.statusReply.text || 'Status'
                     : message.statusReply.type === 'video'
@@ -197,7 +211,7 @@ export function MessageBubble({
               <Text style={[styles.quoteName, mine ? styles.quoteNameMine : styles.quoteNameTheirs]}>
                 {quoteName}
               </Text>
-              <Text style={styles.quoteText} numberOfLines={2}>
+              <Text style={[styles.quoteText, mine && styles.quoteTextMine]} numberOfLines={2}>
                 {message.replyTo.text}
               </Text>
             </View>
@@ -206,7 +220,9 @@ export function MessageBubble({
           {message.type === 'image' && message.uri ? (
             <Pressable onPress={() => onOpenMedia?.(message)}>
               <Image source={{ uri: message.uri }} style={styles.photo} contentFit="cover" />
-              {message.text ? <Text style={styles.caption}>{message.text}</Text> : null}
+              {message.text ? (
+                <Text style={[styles.caption, mine && styles.captionMine]}>{message.text}</Text>
+              ) : null}
             </Pressable>
           ) : null}
 
@@ -217,7 +233,9 @@ export function MessageBubble({
                 style={styles.photo}
                 onExpand={() => onOpenMedia?.(message)}
               />
-              {message.text ? <Text style={styles.caption}>{message.text}</Text> : null}
+              {message.text ? (
+                <Text style={[styles.caption, mine && styles.captionMine]}>{message.text}</Text>
+              ) : null}
             </View>
           ) : null}
 
@@ -236,11 +254,11 @@ export function MessageBubble({
           ) : null}
 
           {!message.type || message.type === 'text' ? (
-            <Text style={styles.text}>{message.text}</Text>
+            <Text style={[styles.text, mine && styles.textMine]}>{message.text}</Text>
           ) : null}
 
           <View style={styles.metaInline}>
-            <Text style={styles.time}>{message.time}</Text>
+            <Text style={[styles.time, mine && styles.timeMine]}>{message.time}</Text>
             {mine ? <MessageStatusTicks status={status} /> : null}
           </View>
         </Pressable>
@@ -277,16 +295,11 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   wrap: {
-    maxWidth: '82%',
+    maxWidth: '78%',
     borderRadius: 18,
-    paddingHorizontal: 10,
-    paddingTop: 6,
+    paddingHorizontal: 12,
+    paddingTop: 8,
     paddingBottom: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
-    elevation: 1,
   },
   wrapMine: {
     backgroundColor: ChatUi.outgoing,
@@ -314,12 +327,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   quoteMine: {
-    borderLeftColor: ChatUi.quote,
-    backgroundColor: 'rgba(123, 77, 255, 0.1)',
+    borderLeftColor: 'rgba(255,255,255,0.85)',
+    backgroundColor: 'rgba(0, 0, 0, 0.12)',
   },
   quoteTheirs: {
     borderLeftColor: ChatUi.quote,
-    backgroundColor: 'rgba(0, 0, 0, 0.04)',
+    backgroundColor: 'rgba(0, 0, 0, 0.06)',
   },
   quoteName: {
     fontSize: 12,
@@ -327,14 +340,17 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   quoteNameMine: {
-    color: AuthColors.primaryDark,
+    color: AuthColors.white,
   },
   quoteNameTheirs: {
     color: AuthColors.primary,
   },
   quoteText: {
     fontSize: 12,
-    color: '#667781',
+    color: ChatUi.muted,
+  },
+  quoteTextMine: {
+    color: 'rgba(255,255,255,0.85)',
   },
   statusQuote: {
     flexDirection: 'row',
@@ -366,13 +382,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingTop: 8,
     fontSize: 15,
-    color: '#111B21',
+    color: ChatUi.incomingText,
+  },
+  captionMine: {
+    color: ChatUi.outgoingText,
   },
   text: {
     fontSize: 15,
-    lineHeight: 21,
-    color: '#111B21',
+    lineHeight: 20,
+    color: ChatUi.incomingText,
     paddingHorizontal: 2,
+  },
+  textMine: {
+    color: ChatUi.outgoingText,
   },
   metaInline: {
     flexDirection: 'row',
@@ -385,7 +407,10 @@ const styles = StyleSheet.create({
   },
   time: {
     fontSize: 11,
-    color: '#667781',
+    color: ChatUi.muted,
+  },
+  timeMine: {
+    color: 'rgba(255,255,255,0.75)',
   },
   callCard: {
     maxWidth: '86%',
@@ -398,11 +423,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
-    elevation: 1,
   },
   callMissed: {
     borderColor: '#FECACA',
@@ -426,7 +446,10 @@ const styles = StyleSheet.create({
   callTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#111B21',
+    color: ChatUi.incomingText,
+  },
+  callTitleMine: {
+    color: ChatUi.outgoingText,
   },
   callTitleMissed: {
     color: '#EF4444',
@@ -434,6 +457,9 @@ const styles = StyleSheet.create({
   callDetail: {
     marginTop: 2,
     fontSize: 12,
-    color: '#667781',
+    color: ChatUi.muted,
+  },
+  callDetailMine: {
+    color: 'rgba(255,255,255,0.8)',
   },
 });

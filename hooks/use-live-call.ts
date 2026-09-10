@@ -8,7 +8,7 @@ import {
   type LiveCall,
 } from '@/lib/live-call';
 import { logError } from '@/lib/log';
-import { broadcastSend, onRealtimeStatus } from '@/lib/realtime';
+import { broadcastSend, onRealtimeStatus, openSharedRealtimeChannel } from '@/lib/realtime';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   createPeerConnection,
@@ -216,7 +216,7 @@ export function useLiveCallSession(options: {
       }
     });
 
-    const channel = supabase.channel(callChannelName(callId), {
+    const channel = openSharedRealtimeChannel(callChannelName(callId), {
       config: { broadcast: { self: false } },
     });
     channelRef.current = channel;

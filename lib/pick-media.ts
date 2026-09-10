@@ -40,6 +40,13 @@ export async function pickProfileImage(kind: 'avatar' | 'cover') {
   const attempts: ImagePicker.ImagePickerOptions[] = [
     {
       mediaTypes: ['images'],
+      quality: 0.9,
+      allowsEditing: true,
+      aspect,
+      exif: false,
+    },
+    {
+      mediaTypes: ['images'],
       quality: 0.85,
       allowsEditing: Platform.OS === 'ios',
       aspect,

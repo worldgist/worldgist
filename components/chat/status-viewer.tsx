@@ -24,7 +24,6 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Easing,
-  interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -34,6 +33,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from './avatar';
+import { openAccount } from '@/lib/open-account';
 
 const TEXT_MS = 5000;
 const IMAGE_MS = 6500;
@@ -50,9 +50,10 @@ function statusDurationMs(update: StatusUpdate) {
   return update.type === 'image' ? IMAGE_MS : TEXT_MS;
 }
 
-function StatusVideo({ uri, paused }: { uri: string; paused: boolean }) {
+function StatusVideo({ uri, paused, muted }: { uri: string; paused: boolean; muted: boolean }) {
   const player = useVideoPlayer({ uri }, (instance) => {
     instance.loop = false;
+    instance.muted = muted;
     instance.play();
   });
 
@@ -60,6 +61,10 @@ function StatusVideo({ uri, paused }: { uri: string; paused: boolean }) {
     if (paused) player.pause();
     else player.play();
   }, [paused, player]);
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
 
   return (
     <VideoView
@@ -107,6 +112,7 @@ export function StatusViewer({
   const [userIndex, setUserIndex] = useState(0);
   const [itemIndex, setItemIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [reply, setReply] = useState('');
   const [replyOpen, setReplyOpen] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
@@ -152,6 +158,7 @@ export function StatusViewer({
     setReplyOpen(false);
     setSendingReply(false);
     setPaused(false);
+    setMuted(true);
     holding.value = 0;
     replyOpenSV.value = 0;
     dragY.value = 0;
@@ -300,20 +307,6 @@ export function StatusViewer({
     opacity: 1 - Math.min(0.45, Math.abs(dragY.value) / 420),
   }));
 
-  const replySheetStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateY: interpolate(replyProgress.value, [0, 1], [72, 0]) + replyDrag.value * 0.2,
-      },
-    ],
-    opacity: Math.max(replyProgress.value, Math.min(1, replyDrag.value / 120)),
-  }));
-
-  const replyHintStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(Math.max(replyProgress.value, replyDrag.value / 120), [0, 0.45, 1], [1, 0.35, 0]),
-    transform: [{ translateY: interpolate(replyProgress.value, [0, 1], [0, 24]) }],
-  }));
-
   const burstStyle = useAnimatedStyle(() => ({
     transform: [{ scale: likeScale.value }],
     opacity: likeScale.value,
@@ -437,7 +430,11 @@ export function StatusViewer({
     )
       .then(() => {
         setReply('');
-        closeReply();
+        setReplyOpen(false);
+        replyOpenSV.value = 0;
+        replyProgress.value = withSpring(0);
+        Keyboard.dismiss();
+        setPaused(false);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       })
       .finally(() => setSendingReply(false));
@@ -457,7 +454,7 @@ export function StatusViewer({
         ) : null}
         {update.type === 'video' && update.uri ? (
           <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            <StatusVideo key={update.id} uri={update.uri} paused={paused} />
+            <StatusVideo key={update.id} uri={update.uri} paused={paused || Boolean(viewersPaused)} muted={muted} />
           </View>
         ) : null}
         {update.type !== 'video' ? <View style={styles.dim} /> : <View style={styles.videoDim} />}
@@ -473,23 +470,43 @@ export function StatusViewer({
           </View>
 
           <View style={styles.top}>
-            <Avatar initials={user.initials} color={user.color} size={38} uri={user.avatarUri} />
-            <View style={styles.meta}>
-              <View style={styles.nameRow}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {mine ? 'My status' : user.name}
-                </Text>
-                {user.verified ? (
-                  <Ionicons name="checkmark-circle" size={15} color={AuthColors.white} />
-                ) : null}
+            <Pressable
+              style={styles.topAuthor}
+              onPress={() => {
+                if (!mine) openAccount(user.id);
+              }}
+              disabled={mine}>
+              <Avatar initials={user.initials} color={user.color} size={36} uri={user.avatarUri} />
+              <View style={styles.meta}>
+                <View style={styles.nameRow}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {mine ? 'Your story' : user.name}
+                  </Text>
+                  {user.verified ? (
+                    <Ionicons name="checkmark-circle" size={14} color={AuthColors.white} />
+                  ) : null}
+                </View>
+                <Text style={styles.time}>{update.time}</Text>
               </View>
-              <Text style={styles.time}>
-                {update.time}
-                {queue.length > 1 ? ` · ${userIndex + 1}/${queue.length}` : ''}
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
-              <Ionicons name="close" size={24} color={AuthColors.white} />
+            </Pressable>
+            <Pressable
+              onPress={() => setPaused((value) => !value)}
+              hitSlop={10}
+              style={styles.iconBtn}
+              accessibilityLabel={paused ? 'Resume story' : 'Pause story'}>
+              <Ionicons name={paused || viewersPaused ? 'play' : 'pause'} size={20} color={AuthColors.white} />
+            </Pressable>
+            {update.type === 'video' ? (
+              <Pressable
+                onPress={() => setMuted((value) => !value)}
+                hitSlop={10}
+                style={styles.iconBtn}
+                accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
+                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={20} color={AuthColors.white} />
+              </Pressable>
+            ) : null}
+            <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn} accessibilityLabel="Close story">
+              <Ionicons name="close" size={26} color={AuthColors.white} />
             </Pressable>
           </View>
 
@@ -565,80 +582,104 @@ export function StatusViewer({
                       onPress={() => {
                         setPaused(true);
                         onViewers(update.id);
-                      }}>
-                      <Ionicons name="eye-outline" size={18} color={AuthColors.white} />
-                      <Text style={styles.viewersText}>
-                        {update.viewCount ? `Viewed by ${update.viewCount}` : 'Viewed by'}
-                      </Text>
+                      }}
+                      accessibilityLabel="See who viewed this story">
+                      <View style={styles.viewersIcon}>
+                        <Ionicons name="eye" size={18} color={AuthColors.white} />
+                      </View>
+                      <View style={styles.viewersCopy}>
+                        <Text style={styles.viewersText}>
+                          {update.viewCount != null
+                            ? `${update.viewCount} ${update.viewCount === 1 ? 'view' : 'views'}`
+                            : 'Views'}
+                        </Text>
+                        <Text style={styles.viewersSub}>Tap to see who viewed</Text>
+                      </View>
                       {update.likeCount ? (
                         <View style={styles.likeCountChip}>
                           <Ionicons name="heart" size={14} color="#FF4D6D" />
                           <Text style={styles.likeCountText}>{update.likeCount}</Text>
                         </View>
                       ) : null}
+                      <Ionicons name="chevron-up" size={18} color="rgba(255,255,255,0.85)" />
                     </Pressable>
                   ) : (
                     <View style={styles.viewersBtn} />
                   )
                 ) : (
                   <View style={styles.replyWrap}>
-                    {!replyOpen ? (
-                      <Animated.View style={[styles.replyHintWrap, replyHintStyle]} pointerEvents={replyOpen ? 'none' : 'auto'}>
-                        <Pressable style={styles.replyHint} onPress={openReply} accessibilityLabel="Reply to status">
-                          <Ionicons name="chatbubble-ellipses-outline" size={18} color="rgba(255,255,255,0.9)" />
-                          <Text style={styles.replyHintText}>Swipe up to reply</Text>
-                          <Ionicons name="chevron-up" size={18} color="rgba(255,255,255,0.75)" />
-                        </Pressable>
-                      </Animated.View>
-                    ) : null}
-                    <Animated.View
-                      style={[styles.replySheet, replySheetStyle]}
-                      pointerEvents={replyOpen ? 'auto' : 'none'}>
-                      <View style={styles.replyHandleRow}>
-                        <View style={styles.replyHandle} />
-                      </View>
-                      <View style={styles.replyRow}>
-                        <Pressable
-                          style={[styles.likeBtn, liked && styles.likeBtnActive]}
-                          onPress={() => {
-                            if (!update.likedByMe) triggerLike();
-                            else if (onLike) onLike(update.id);
-                          }}
-                          hitSlop={8}>
-                          <Ionicons
-                            name={liked ? 'heart' : 'heart-outline'}
-                            size={22}
-                            color={liked ? '#FF4D6D' : AuthColors.white}
-                          />
-                        </Pressable>
-                        <TextInput
-                          ref={replyInputRef}
-                          style={styles.reply}
-                          placeholder={`Reply to ${user.name.split(' ')[0]}...`}
-                          placeholderTextColor="rgba(255,255,255,0.7)"
-                          value={reply}
-                          onChangeText={setReply}
-                          onFocus={() => {
-                            setReplyOpen(true);
-                            replyOpenSV.value = 1;
-                            setPaused(true);
-                            replyProgress.value = withSpring(1, { damping: 18, stiffness: 220 });
-                          }}
-                          onBlur={() => {
-                            if (!reply.trim()) closeReply();
-                          }}
-                          onSubmitEditing={sendReply}
-                          returnKeyType="send"
-                          editable={!sendingReply}
+                    <View style={[styles.replyRow, (replyOpen || reply.length > 0) && styles.replyRowActive]}>
+                      <Pressable
+                        style={[styles.likeBtn, liked && styles.likeBtnActive]}
+                        onPress={() => {
+                          if (!update.likedByMe) triggerLike();
+                          else if (onLike) onLike(update.id);
+                        }}
+                        hitSlop={8}
+                        accessibilityLabel={liked ? 'Unlike story' : 'Like story'}>
+                        <Ionicons
+                          name={liked ? 'heart' : 'heart-outline'}
+                          size={24}
+                          color={liked ? '#FF4D6D' : AuthColors.white}
                         />
+                      </Pressable>
+                      <TextInput
+                        ref={replyInputRef}
+                        style={[
+                          styles.reply,
+                          (replyOpen || reply.length > 0) && styles.replyFocused,
+                        ]}
+                        placeholder={`Reply to ${user.name.split(' ')[0]}…`}
+                        placeholderTextColor={
+                          replyOpen || reply.length > 0 ? '#8A8D91' : 'rgba(255,255,255,0.78)'
+                        }
+                        value={reply}
+                        onChangeText={setReply}
+                        onFocus={() => {
+                          setReplyOpen(true);
+                          replyOpenSV.value = 1;
+                          setPaused(true);
+                          replyProgress.value = withSpring(1, { damping: 18, stiffness: 220 });
+                        }}
+                        onBlur={() => {
+                          if (!reply.trim()) {
+                            setReplyOpen(false);
+                            replyOpenSV.value = 0;
+                            replyProgress.value = withSpring(0);
+                            if (!viewersPaused) setPaused(false);
+                          }
+                        }}
+                        onSubmitEditing={sendReply}
+                        returnKeyType="send"
+                        editable={!sendingReply}
+                        multiline
+                        maxLength={500}
+                        textAlignVertical="center"
+                        underlineColorAndroid="transparent"
+                        selectionColor="#1877F2"
+                        cursorColor="#1877F2"
+                        caretHidden={false}
+                        autoCorrect
+                        blurOnSubmit={false}
+                        includeFontPadding={false}
+                      />
+                      {reply.trim() ? (
                         <Pressable
-                          style={[styles.send, (!reply.trim() || sendingReply) && styles.sendDisabled]}
+                          style={[styles.send, sendingReply && styles.sendDisabled]}
                           onPress={sendReply}
-                          disabled={!reply.trim() || sendingReply}>
+                          disabled={sendingReply}
+                          accessibilityLabel="Send reply">
                           <Ionicons name="send" size={16} color={AuthColors.white} />
                         </Pressable>
-                      </View>
-                    </Animated.View>
+                      ) : (
+                        <Pressable
+                          style={styles.sendGhost}
+                          onPress={openReply}
+                          accessibilityLabel="Focus reply">
+                          <Ionicons name="chatbubble-ellipses-outline" size={20} color={AuthColors.white} />
+                        </Pressable>
+                      )}
+                    </View>
                   </View>
                 )}
               </KeyboardAvoidingView>
@@ -655,11 +696,11 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   dim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.18)',
   },
   videoDim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.08)',
     pointerEvents: 'none',
   },
@@ -689,14 +730,23 @@ const styles = StyleSheet.create({
   top: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
+    gap: 4,
+    paddingHorizontal: 8,
     paddingTop: 10,
     paddingBottom: 8,
     zIndex: 3,
   },
+  topAuthor: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+    paddingLeft: 4,
+  },
   meta: {
     flex: 1,
+    minWidth: 0,
   },
   nameRow: {
     flexDirection: 'row',
@@ -705,14 +755,14 @@ const styles = StyleSheet.create({
   },
   name: {
     color: AuthColors.white,
-    fontWeight: '800',
-    fontSize: 16,
+    fontWeight: '700',
+    fontSize: 15,
     flexShrink: 1,
   },
   time: {
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgba(255,255,255,0.82)',
     fontSize: 12,
-    marginTop: 2,
+    marginTop: 1,
   },
   iconBtn: {
     width: 36,
@@ -730,7 +780,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
-    bottom: 0,
+    bottom: 72,
     width: '28%',
     zIndex: 2,
   },
@@ -739,19 +789,19 @@ const styles = StyleSheet.create({
     left: '28%',
     right: '28%',
     top: 0,
-    bottom: 0,
+    bottom: 72,
     zIndex: 2,
   },
   right: {
     position: 'absolute',
     right: 0,
     top: 0,
-    bottom: 0,
+    bottom: 72,
     width: '44%',
     zIndex: 2,
   },
   captionWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
@@ -773,7 +823,7 @@ const styles = StyleSheet.create({
     lineHeight: 26,
   },
   likeBurst: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 5,
@@ -782,79 +832,64 @@ const styles = StyleSheet.create({
     zIndex: 4,
   },
   replyWrap: {
-    minHeight: 58,
     justifyContent: 'flex-end',
-  },
-  replyHintWrap: {
-    paddingHorizontal: 12,
-    paddingBottom: 10,
-    paddingTop: 8,
-  },
-  replyHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.28)',
-    backgroundColor: 'rgba(0,0,0,0.22)',
-    paddingHorizontal: 16,
-  },
-  replyHintText: {
-    flex: 1,
-    color: 'rgba(255,255,255,0.92)',
-    fontSize: 15,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  replySheet: {
     paddingBottom: 4,
-  },
-  replyHandleRow: {
-    alignItems: 'center',
-    paddingBottom: 6,
-  },
-  replyHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.45)',
   },
   replyRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 8,
     paddingHorizontal: 12,
-    paddingBottom: 10,
-    paddingTop: 8,
+    paddingBottom: 8,
+    paddingTop: 6,
+  },
+  replyRowActive: {
+    paddingTop: 10,
   },
   likeBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   likeBtnActive: {
-    backgroundColor: 'rgba(255,77,109,0.22)',
+    backgroundColor: 'rgba(255,77,109,0.18)',
   },
   reply: {
     flex: 1,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
+    minHeight: 44,
+    maxHeight: 120,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.55)',
     paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 11 : 10,
+    paddingBottom: Platform.OS === 'ios' ? 11 : 10,
     color: AuthColors.white,
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '500',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  replyFocused: {
+    color: '#050505',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
+    fontWeight: '400',
   },
   send: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: AuthColors.primary,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#1877F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendGhost: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -862,23 +897,44 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   viewersBtn: {
-    alignSelf: 'center',
+    alignSelf: 'stretch',
+    marginHorizontal: 12,
+    marginBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.35)',
     zIndex: 4,
+  },
+  viewersIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  viewersCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   viewersText: {
     color: AuthColors.white,
     fontWeight: '700',
+    fontSize: 15,
+  },
+  viewersSub: {
+    marginTop: 1,
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 12,
   },
   likeCountChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginLeft: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,

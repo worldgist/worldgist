@@ -1,16 +1,23 @@
 import { Avatar } from '@/components/chat/avatar';
 import { CameraCapture } from '@/components/chat/camera-capture';
-import { XColors, XSpacing } from '@/constants/x-ui';
+import {
+  ProfilePhotoEditor,
+  type ProfilePhotoKind,
+} from '@/components/profile/profile-photo-editor';
+import { ProfilePhotoSheet } from '@/components/profile/profile-photo-sheet';
+import { AuthColors } from '@/constants/auth';
 import { useProfile } from '@/context/profile-context';
 import { toSafeUserMessage } from '@/lib/errors';
 import { pickProfileImage } from '@/lib/pick-media';
 import { initialsFromName } from '@/lib/profile-format';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -23,7 +30,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-type PhotoTarget = 'avatar' | 'cover';
+type PhotoTarget = ProfilePhotoKind;
 
 const BIO_LIMIT = 160;
 
@@ -57,7 +64,7 @@ function EditField({
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={XColors.textSecondary}
+          placeholderTextColor="#65676B"
           style={[styles.fieldInput, multiline && styles.fieldInputMulti]}
           multiline={multiline}
           maxLength={maxLength}
@@ -80,9 +87,12 @@ export default function EditProfileScreen() {
   const [website, setWebsite] = useState(profile.website);
   const [avatarUri, setAvatarUri] = useState(profile.avatarUri);
   const [coverImage, setCoverImage] = useState(profile.coverImage);
+  const [sheetKind, setSheetKind] = useState<PhotoTarget | null>(null);
+  const [draftUri, setDraftUri] = useState<string | null>(null);
+  const [draftKind, setDraftKind] = useState<PhotoTarget>('avatar');
   const [cameraFor, setCameraFor] = useState<PhotoTarget | null>(null);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState<PhotoTarget | null>(null);
+  const [uploading, setUploading] = useState(false);
   const dirtyPhotos = useRef({ avatar: false, cover: false });
 
   useEffect(() => {
@@ -118,43 +128,18 @@ export default function EditProfileScreen() {
   }
 
   async function pickLibrary(target: PhotoTarget) {
-    setUploading(target);
+    setUploading(true);
     try {
       const uri = await pickProfileImage(target);
-      if (uri) applyPhoto(target, uri);
+      if (uri) {
+        setDraftKind(target);
+        setDraftUri(uri);
+      }
     } catch (error) {
       Alert.alert('Photos', toSafeUserMessage(error, 'Could not open your gallery.'));
     } finally {
-      setUploading(null);
+      setUploading(false);
     }
-  }
-
-  function choosePhoto(target: PhotoTarget) {
-    const title = target === 'cover' ? 'Cover photo' : 'Profile photo';
-    const hasPhoto = target === 'avatar' ? Boolean(avatarUri) : Boolean(coverImage);
-    const openGallery = () => {
-      if (Platform.OS === 'web') {
-        void pickLibrary(target);
-        return;
-      }
-      setTimeout(() => void pickLibrary(target), 350);
-    };
-    const openCamera = () => {
-      if (Platform.OS === 'web') {
-        setCameraFor(target);
-        return;
-      }
-      setTimeout(() => setCameraFor(target), 350);
-    };
-
-    Alert.alert(title, undefined, [
-      { text: 'Choose existing photo', onPress: openGallery },
-      { text: 'Take photo', onPress: openCamera },
-      ...(hasPhoto
-        ? [{ text: 'Remove photo', style: 'destructive' as const, onPress: () => clearPhoto(target) }]
-        : []),
-      { text: 'Cancel', style: 'cancel' },
-    ]);
   }
 
   async function save() {
@@ -184,12 +169,20 @@ export default function EditProfileScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.headerSide}>
-          <Ionicons name="close" size={24} color={XColors.text} />
+        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.headerBtn}>
+          <Ionicons name="close" size={24} color={AuthColors.lightText} />
         </Pressable>
         <Text style={styles.headerTitle}>Edit profile</Text>
-        <Pressable onPress={() => void save()} disabled={!canSave} hitSlop={8} style={styles.headerSide}>
-          <Text style={[styles.save, !canSave && styles.saveOff]}>{saving ? 'Saving' : 'Save'}</Text>
+        <Pressable
+          onPress={() => void save()}
+          disabled={!canSave}
+          hitSlop={8}
+          style={[styles.saveChip, !canSave && styles.saveChipOff]}>
+          {saving ? (
+            <ActivityIndicator color={AuthColors.white} size="small" />
+          ) : (
+            <Text style={styles.saveChipText}>Save</Text>
+          )}
         </Pressable>
       </View>
 
@@ -198,34 +191,38 @@ export default function EditProfileScreen() {
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          <Pressable onPress={() => choosePhoto('cover')} style={styles.coverWrap}>
+          <Pressable onPress={() => setSheetKind('cover')} style={styles.coverWrap}>
             {coverImage ? (
               <Image source={{ uri: coverImage }} style={styles.cover} contentFit="cover" />
             ) : (
-              <View style={[styles.cover, styles.coverEmpty]} />
+              <LinearGradient
+                colors={[AuthColors.primary, AuthColors.primaryDark]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.cover}
+              />
             )}
-            <View style={styles.coverOverlay}>
-              <View style={styles.coverBadge}>
-                <Ionicons name="camera-outline" size={18} color={XColors.background} />
-              </View>
+            <View style={styles.coverCam}>
+              <Ionicons name="camera" size={18} color={AuthColors.lightText} />
             </View>
           </Pressable>
 
           <View style={styles.avatarRow}>
-            <Pressable onPress={() => choosePhoto('avatar')} style={styles.avatarBtn}>
+            <Pressable onPress={() => setSheetKind('avatar')} style={styles.avatarBtn}>
               <Avatar
                 initials={initialsFromName(name) || profile.initials}
                 color={profile.color}
-                size={84}
+                size={120}
                 uri={avatarUri || undefined}
                 verified={profile.verified}
                 borderWidth={4}
-                borderColor={XColors.background}
+                borderColor={AuthColors.white}
               />
-              <View style={styles.avatarBadge}>
-                <Ionicons name="camera-outline" size={16} color={XColors.background} />
+              <View style={styles.avatarCam}>
+                <Ionicons name="camera" size={18} color={AuthColors.lightText} />
               </View>
             </Pressable>
+            <Text style={styles.photoHint}>Tap a photo to update it</Text>
           </View>
 
           <View style={styles.form}>
@@ -242,41 +239,76 @@ export default function EditProfileScreen() {
               label="Bio"
               value={bio}
               onChangeText={setBio}
-              placeholder="Add a bio"
+              placeholder="Describe who you are"
               multiline
               maxLength={BIO_LIMIT}
             />
-            <Text style={styles.counter}>{bio.length}/{BIO_LIMIT}</Text>
+            <Text style={styles.counter}>
+              {bio.length}/{BIO_LIMIT}
+            </Text>
             <EditField
               label="Location"
               value={location}
               onChangeText={setLocation}
-              placeholder="Location"
+              placeholder="City"
             />
             <EditField
               label="Website"
               value={website}
               onChangeText={setWebsite}
-              placeholder="https://"
+              placeholder="Website"
               autoCapitalize="none"
               keyboardType="url"
             />
           </View>
 
-          {uploading ? (
-            <Text style={styles.uploading}>
-              {uploading === 'cover' ? 'Opening cover photo…' : 'Opening profile photo…'}
-            </Text>
-          ) : null}
+          {uploading ? <Text style={styles.uploading}>Opening photos…</Text> : null}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ProfilePhotoSheet
+        visible={Boolean(sheetKind)}
+        kind={sheetKind ?? 'avatar'}
+        hasPhoto={
+          sheetKind === 'cover' ? Boolean(coverImage) : sheetKind === 'avatar' ? Boolean(avatarUri) : false
+        }
+        onClose={() => setSheetKind(null)}
+        onUpload={() => {
+          if (sheetKind) void pickLibrary(sheetKind);
+        }}
+        onCamera={() => {
+          if (!sheetKind) return;
+          setTimeout(() => setCameraFor(sheetKind), 220);
+        }}
+        onRemove={
+          sheetKind
+            ? () => {
+                clearPhoto(sheetKind);
+              }
+            : undefined
+        }
+      />
+
+      <ProfilePhotoEditor
+        visible={Boolean(draftUri)}
+        kind={draftKind}
+        uri={draftUri ?? ''}
+        onCancel={() => setDraftUri(null)}
+        onSave={() => {
+          if (draftUri) applyPhoto(draftKind, draftUri);
+          setDraftUri(null);
+        }}
+      />
 
       <CameraCapture
         visible={Boolean(cameraFor)}
         onClose={() => setCameraFor(null)}
         confirmLabel="Use photo"
         onCapture={(uri) => {
-          if (cameraFor) applyPhoto(cameraFor, uri);
+          if (cameraFor) {
+            setDraftKind(cameraFor);
+            setDraftUri(uri);
+          }
           setCameraFor(null);
         }}
       />
@@ -287,7 +319,7 @@ export default function EditProfileScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: XColors.background,
+    backgroundColor: '#F0F2F5',
   },
   flex: {
     flex: 1,
@@ -295,96 +327,112 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: XSpacing.screenPadding - 4,
+    paddingHorizontal: 8,
     paddingVertical: 8,
+    backgroundColor: AuthColors.white,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: XColors.border,
+    borderBottomColor: 'rgba(0,0,0,0.08)',
   },
-  headerSide: {
-    minWidth: 56,
-    height: 40,
+  headerBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   headerTitle: {
     flex: 1,
     textAlign: 'center',
     fontSize: 17,
-    fontWeight: '800',
-    color: XColors.text,
+    fontWeight: '700',
+    color: AuthColors.lightText,
   },
-  save: {
-    textAlign: 'right',
-    fontSize: 16,
-    fontWeight: '800',
-    color: XColors.text,
+  saveChip: {
+    minWidth: 64,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: AuthColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  saveOff: {
-    color: XColors.textSecondary,
-    opacity: 0.55,
+  saveChipOff: {
+    opacity: 0.45,
+  },
+  saveChipText: {
+    color: AuthColors.white,
+    fontSize: 15,
+    fontWeight: '700',
   },
   content: {
     paddingBottom: 40,
   },
   coverWrap: {
-    height: 150,
-    backgroundColor: '#333639',
+    height: 180,
+    backgroundColor: AuthColors.primaryDark,
   },
   cover: {
     width: '100%',
     height: '100%',
   },
-  coverEmpty: {
-    backgroundColor: '#333639',
-  },
-  coverOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(15, 20, 25, 0.18)',
-  },
-  coverBadge: {
+  coverCam: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(15, 20, 25, 0.65)',
+    backgroundColor: AuthColors.white,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(0,0,0,0.1)',
   },
   avatarRow: {
-    paddingHorizontal: XSpacing.screenPadding,
-    marginTop: -36,
+    alignItems: 'flex-start',
+    paddingHorizontal: 16,
+    marginTop: -60,
     marginBottom: 8,
+    backgroundColor: AuthColors.white,
+    paddingBottom: 12,
   },
   avatarBtn: {
-    width: 84,
-    height: 84,
+    width: 120,
+    height: 120,
   },
-  avatarBadge: {
+  avatarCam: {
     position: 'absolute',
-    right: 0,
-    bottom: 0,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(15, 20, 25, 0.72)',
+    right: 4,
+    bottom: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E4E6EB',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: XColors.background,
+    borderWidth: 2,
+    borderColor: AuthColors.white,
+  },
+  photoHint: {
+    marginTop: 10,
+    fontSize: 13,
+    color: '#65676B',
   },
   form: {
-    paddingHorizontal: XSpacing.screenPadding,
-    paddingTop: 8,
+    marginTop: 8,
+    backgroundColor: AuthColors.white,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
   fieldBlock: {
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: XColors.border,
+    borderBottomColor: 'rgba(0,0,0,0.08)',
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: XColors.textSecondary,
+    color: '#65676B',
     marginBottom: 8,
   },
   fieldRow: {
@@ -394,7 +442,7 @@ const styles = StyleSheet.create({
   fieldPrefix: {
     fontSize: 17,
     lineHeight: 24,
-    color: XColors.textSecondary,
+    color: '#65676B',
     marginRight: 2,
     marginTop: 1,
   },
@@ -402,7 +450,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 17,
     lineHeight: 24,
-    color: XColors.text,
+    color: AuthColors.lightText,
     padding: 0,
   },
   fieldInputMulti: {
@@ -413,12 +461,12 @@ const styles = StyleSheet.create({
     marginTop: -6,
     marginBottom: 4,
     fontSize: 13,
-    color: XColors.textSecondary,
+    color: '#65676B',
   },
   uploading: {
     textAlign: 'center',
     marginTop: 12,
     fontSize: 14,
-    color: XColors.textSecondary,
+    color: '#65676B',
   },
 });

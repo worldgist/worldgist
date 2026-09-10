@@ -78,10 +78,48 @@ export function assertUploadSize(bytes: number, kind: MediaKind | 'avatar' | 'co
   }
 }
 
+function base64ToBytes(base64: string) {
+  const binary = globalThis.atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/** Read local or remote file bytes. Prefer FileSystem on device — fetch fails for many Android URIs. */
 export async function readFileBuffer(uri: string) {
-  const response = await fetch(uri);
-  if (!response.ok) throw new Error('Could not read that file.');
-  return new Uint8Array(await response.arrayBuffer());
+  if (/^https?:\/\//i.test(uri)) {
+    const response = await fetch(uri);
+    if (!response.ok) throw new Error('Could not read that file.');
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  try {
+    const { File } = await import('expo-file-system');
+    const bytes = await new File(uri).bytes();
+    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  } catch {
+    // fall through
+  }
+
+  try {
+    const { EncodingType, readAsStringAsync } = await import('expo-file-system/legacy');
+    const base64 = await readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+    return base64ToBytes(base64);
+  } catch {
+    // fall through
+  }
+
+  try {
+    const response = await fetch(uri);
+    // Android local fetches often report status 0 with a usable body.
+    if (response.ok || response.status === 0) {
+      return new Uint8Array(await response.arrayBuffer());
+    }
+  } catch {
+    // ignore
+  }
+
+  throw new Error('Could not read that file.');
 }
 
 export async function validateMediaBuffer(bytes: Uint8Array, kind: MediaKind) {

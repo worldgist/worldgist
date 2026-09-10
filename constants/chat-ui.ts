@@ -1,20 +1,25 @@
 import { AuthColors } from '@/constants/auth';
 
-/** WhatsApp chat chrome, painted with Worldgist purple. */
+/** Facebook Messenger–style chat chrome (Worldgist purple accent). */
 export const ChatUi = {
-  header: AuthColors.primaryDark,
-  headerIcon: AuthColors.white,
+  header: AuthColors.white,
+  headerIcon: AuthColors.lightText,
+  headerMuted: '#65676B',
   unread: AuthColors.primary,
-  outgoing: '#EDE4FF',
-  incoming: '#FFFFFF',
-  wallpaper: '#EDE8F7',
-  composerBg: '#F0F2F5',
-  composerSend: '#00A884',
-  composerReply: '#00A884',
+  outgoing: AuthColors.primary,
+  outgoingText: AuthColors.white,
+  incoming: '#E4E6EB',
+  incomingText: AuthColors.lightText,
+  wallpaper: '#F0F2F5',
+  composerBg: AuthColors.white,
+  composerSend: AuthColors.primary,
+  composerReply: AuthColors.primary,
   send: AuthColors.primary,
-  tickRead: AuthColors.primary,
-  tickSent: '#8696A0',
+  tickRead: AuthColors.white,
+  tickSent: 'rgba(255,255,255,0.75)',
   quote: AuthColors.primary,
   name: AuthColors.lightText,
-  muted: AuthColors.lightMuted,
+  muted: '#65676B',
+  divider: '#E4E6EB',
+  press: '#F0F2F5',
 } as const;

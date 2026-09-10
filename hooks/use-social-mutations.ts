@@ -72,7 +72,11 @@ export function useBookmarkMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (postId: string) => {
-      if (!isLivePostId(postId)) return { saved: true as boolean, local: true as const };
+      if (!isLivePostId(postId)) {
+        // onMutate already flipped the optimistic value — return that.
+        const social = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
+        return { saved: Boolean(social.saved[postId]), local: true as const };
+      }
       return toggleLiveBookmark(postId);
     },
     onMutate: async (postId) => {
@@ -90,7 +94,6 @@ export function useBookmarkMutation() {
       Alert.alert('Bookmark', mutationErrorMessage(error, 'Could not update that bookmark.'));
     },
     onSuccess: (data, postId) => {
-      if ('local' in data) return;
       queryClient.setQueryData<SocialState>(queryKeys.social(), (current) => {
         const social = readSocial(current);
         return { ...social, saved: { ...social.saved, [postId]: data.saved } };
@@ -128,7 +131,7 @@ export function useReplyMutation(options: {
         text: input.text,
         audience: 'public',
         media,
-        replyToId: input.postId,
+        replyToId: input.parentId ?? input.postId,
       });
       return { live };
     },

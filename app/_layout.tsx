@@ -6,6 +6,9 @@ import 'react-native-reanimated';
 
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { StatusLayer } from '@/components/chat/status-layer';
+import { CommentsSheet } from '@/components/feed/comments-sheet';
+import { ShareSheet } from '@/components/feed/share-sheet';
+import { InAppBannerHost } from '@/components/notifications/in-app-banner-host';
 import { CallLogProvider } from '@/context/call-log-context';
 import { StatusProvider } from '@/context/status-context';
 import { NotificationsProvider } from '@/context/notifications-context';
@@ -13,6 +16,8 @@ import { ChatModerationProvider } from '@/context/chat-moderation-context';
 import { ChatCountsProvider } from '@/context/chat-counts-context';
 import { ContactEditProvider } from '@/context/contact-edit-context';
 import { AppSettingsProvider } from '@/context/app-settings-context';
+import { EngagementProvider } from '@/context/engagement-context';
+import { FeedProvider } from '@/context/feed-context';
 import { ProfileProvider } from '@/context/profile-context';
 import { AuthProvider } from '@/context/auth-context';
 import { IncomingCallProvider } from '@/context/incoming-call-context';
@@ -37,6 +42,8 @@ export default function RootLayout() {
       <AppQueryProvider>
         <CallLogProvider>
         <ProfileProvider>
+        <EngagementProvider>
+        <FeedProvider>
         <ChatModerationProvider>
         <ContactEditProvider>
         <ChatCountsProvider>
@@ -55,7 +62,11 @@ export default function RootLayout() {
           <Stack.Screen name="chat" options={{ headerShown: false }} />
           <Stack.Screen name="contact" options={{ headerShown: false }} />
           <Stack.Screen name="contacts" options={{ headerShown: false }} />
+          <Stack.Screen name="friends" options={{ headerShown: false }} />
           <Stack.Screen name="edit-profile" options={{ headerShown: false }} />
+          <Stack.Screen name="connections/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="create-post" options={{ headerShown: false, presentation: 'modal' }} />
+        <Stack.Screen name="news" options={{ headerShown: false }} />
         <Stack.Screen name="stories" options={{ headerShown: false }} />
         <Stack.Screen name="notifications" options={{ headerShown: false }} />
           <Stack.Screen name="setting" options={{ headerShown: false }} />
@@ -75,6 +86,9 @@ export default function RootLayout() {
         </Stack>
         <StatusBar style="auto" />
         </ThemeProvider>
+        <InAppBannerHost />
+        <CommentsSheet />
+        <ShareSheet />
         <StatusLayer />
         </StatusProvider>
         </NotificationsProvider>
@@ -85,6 +99,8 @@ export default function RootLayout() {
         </ChatCountsProvider>
         </ContactEditProvider>
         </ChatModerationProvider>
+        </FeedProvider>
+        </EngagementProvider>
         </ProfileProvider>
         </CallLogProvider>
       </AppQueryProvider>

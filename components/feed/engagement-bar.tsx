@@ -1,6 +1,7 @@
 import { formatCount } from '@/constants/news';
 import { XColors, XTypography } from '@/constants/x-ui';
 import { useEngagement } from '@/context/engagement-context';
+import { ReactionButton } from '@/components/feed/reaction-button';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthColors } from '@/constants/auth';
@@ -67,21 +68,17 @@ export function EngagementBar({
   onRepost,
 }: EngagementBarProps) {
   const {
-    isLoved,
     isLiked,
     isSaved,
-    loveCount,
     likeCount,
     commentCount,
     shareCount,
-    toggleLove,
     toggleLike,
     toggleSave,
-    shareItem,
+    openShare,
     openComments,
   } = useEngagement();
 
-  const loved = isLoved(id);
   const liked = isLiked(id);
   const saved = isSaved(id);
   const icon = compact ? 16 : 18;
@@ -117,32 +114,25 @@ export function EngagementBar({
           activeColor={XColors.bookmark}
           onPress={() => toggleSave(id)}
         />
-        <XAction icon="share-outline" onPress={() => void shareItem(id, message)} />
+        <XAction
+          icon="share-outline"
+          onPress={() => openShare({ id, title, message })}
+        />
       </View>
     );
   }
 
   return (
     <View style={styles.row}>
-      <Pressable onPress={() => toggleLove(id)} hitSlop={8} style={styles.action}>
-        <Ionicons name={loved ? 'heart' : 'heart-outline'} size={icon} color={loved ? '#E11D48' : AuthColors.lightMuted} />
-        <Text style={[styles.count, loved && styles.loveCount]}>
-          {formatCount(loveCount(id, likes))}
-        </Text>
-      </Pressable>
-      <Pressable onPress={() => toggleLike(id)} hitSlop={8} style={styles.action}>
-        <Ionicons
-          name={liked ? 'thumbs-up' : 'thumbs-up-outline'}
-          size={icon - 1}
-          color={liked ? AuthColors.primary : AuthColors.lightMuted}
-        />
-        <Text style={[styles.count, liked && styles.likeCount]}>{formatCount(likeCount(id, likes))}</Text>
-      </Pressable>
+      <ReactionButton postId={id} compact fill={false} />
       <Pressable onPress={() => openComments(id, title)} hitSlop={8} style={styles.action}>
         <Ionicons name="chatbubble-outline" size={icon - 1} color={AuthColors.lightMuted} />
         <Text style={styles.count}>{formatCount(commentCount(id, comments))}</Text>
       </Pressable>
-      <Pressable onPress={() => void shareItem(id, message)} hitSlop={8} style={styles.action}>
+      <Pressable
+        onPress={() => openShare({ id, title, message })}
+        hitSlop={8}
+        style={styles.action}>
         <Ionicons name="arrow-redo-outline" size={icon} color={AuthColors.lightMuted} />
         <Text style={styles.count}>{formatCount(shareCount(id, shares))}</Text>
       </Pressable>

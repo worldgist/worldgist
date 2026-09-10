@@ -1,6 +1,7 @@
 import { Avatar } from '@/components/chat/avatar';
 import { accountForChat, type PublicAccount } from '@/constants/accounts';
 import { AuthColors } from '@/constants/auth';
+import { ChatUi } from '@/constants/chat-ui';
 import { type ChatItem } from '@/constants/chats';
 import { usePeerPresence } from '@/context/realtime-context';
 import { formatLastSeen, lastSeenLine } from '@/lib/last-seen';
@@ -28,9 +29,9 @@ export function ChatProfileCard({ chat, account: liveAccount }: ChatProfileCardP
   const status = chat.isGroup
     ? 'Group chat'
     : online
-      ? 'Online'
+      ? 'Active now'
       : lastSeenLine(lastSeenAt, chat.lastSeen)
-        ? `Last seen ${formatLastSeen(lastSeenAt) || chat.lastSeen}`
+        ? `Active ${formatLastSeen(lastSeenAt) || chat.lastSeen}`
         : 'Tap for chat info';
 
   return (
@@ -38,15 +39,16 @@ export function ChatProfileCard({ chat, account: liveAccount }: ChatProfileCardP
       <Avatar
         initials={account?.initials ?? chat.initials}
         color={account?.color ?? chat.color}
-        size={72}
+        size={80}
         uri={account?.avatarUri ?? chat.avatarUri}
         group={chat.isGroup}
         verified={account?.verified ?? chat.verified}
+        online={online && !chat.isGroup}
       />
       <View style={styles.nameRow}>
         <Text style={styles.name}>{name}</Text>
         {account?.verified || chat.verified ? (
-          <Ionicons name="checkmark-circle" size={18} color={AuthColors.googleBlue} />
+          <Ionicons name="checkmark-circle" size={18} color={AuthColors.primary} />
         ) : null}
       </View>
       {handle ? <Text style={styles.handle}>{handle}</Text> : null}
@@ -54,17 +56,17 @@ export function ChatProfileCard({ chat, account: liveAccount }: ChatProfileCardP
 
       <View style={styles.chips}>
         <View style={styles.chip}>
-          <Ionicons name="images-outline" size={14} color={AuthColors.primary} />
+          <Ionicons name="images-outline" size={14} color={AuthColors.lightText} />
           <Text style={styles.chipText}>
-            {mediaCount > 0 ? `${mediaCount} shared` : 'Shared media'}
+            {mediaCount > 0 ? `${mediaCount} shared` : 'Media'}
           </Text>
         </View>
         <View style={styles.chip}>
-          <Ionicons name="call-outline" size={14} color={AuthColors.primary} />
+          <Ionicons name="call-outline" size={14} color={AuthColors.lightText} />
           <Text style={styles.chipText}>Calls</Text>
         </View>
         <View style={styles.chip}>
-          <Ionicons name="shield-checkmark-outline" size={14} color={AuthColors.primary} />
+          <Ionicons name="shield-checkmark-outline" size={14} color={AuthColors.lightText} />
           <Text style={styles.chipText}>Privacy</Text>
         </View>
       </View>
@@ -72,7 +74,6 @@ export function ChatProfileCard({ chat, account: liveAccount }: ChatProfileCardP
       <View style={styles.viewBtn}>
         <Text style={styles.viewText}>{chat.isGroup ? 'View group info' : 'View chat info'}</Text>
       </View>
-      <Text style={styles.hint}>Photos, files, and chat settings</Text>
     </Pressable>
   );
 }
@@ -91,21 +92,21 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   name: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '800',
     color: AuthColors.lightText,
     textAlign: 'center',
   },
   handle: {
     marginTop: 2,
-    fontSize: 15,
-    color: AuthColors.lightMuted,
+    fontSize: 14,
+    color: ChatUi.muted,
   },
   status: {
-    marginTop: 8,
+    marginTop: 6,
     fontSize: 13,
-    fontWeight: '600',
-    color: AuthColors.lightMuted,
+    fontWeight: '500',
+    color: ChatUi.muted,
     textAlign: 'center',
   },
   chips: {
@@ -119,37 +120,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: AuthColors.primarySoft,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: ChatUi.press,
   },
   chipText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: AuthColors.primary,
+    fontWeight: '600',
+    color: AuthColors.lightText,
   },
   viewBtn: {
     marginTop: 16,
     height: 40,
-    minWidth: 160,
+    minWidth: 168,
     paddingHorizontal: 18,
     borderRadius: 20,
-    borderWidth: 1.2,
-    borderColor: AuthColors.lightBorder,
+    backgroundColor: AuthColors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: AuthColors.white,
   },
   viewText: {
     fontSize: 14,
-    fontWeight: '800',
-    color: AuthColors.lightText,
-  },
-  hint: {
-    marginTop: 10,
-    fontSize: 12,
-    color: AuthColors.lightMuted,
-    textAlign: 'center',
+    fontWeight: '700',
+    color: AuthColors.primary,
   },
 });

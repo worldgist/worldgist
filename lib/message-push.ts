@@ -1,7 +1,12 @@
+import { canPresentMessagePush } from '@/lib/message-push-gate';
 import { findConversationInCache } from '@/lib/conversation-cache';
 import { decodeFileMessageBody } from '@/lib/chat-media';
 import { getChatThreadSnapshot } from '@/lib/chat-thread-cache';
-import { getOpenChatForPush, presentLocalNotification } from '@/lib/push';
+import {
+  getOpenChatForPush,
+  isRemotePushAvailable,
+  presentLocalNotification,
+} from '@/lib/push';
 import { AppState } from 'react-native';
 
 const recentIds = new Set<string>();
@@ -35,6 +40,12 @@ function senderLabel(conversationId: string, senderId: string) {
   return 'Someone';
 }
 
+/**
+ * Show a chat banner for an incoming DM.
+ * - Foreground: local notification (remote banners are suppressed while active).
+ * - Background: skip when remote Expo push is available (server delivers);
+ *   otherwise still schedule local (Expo Go / no token).
+ */
 export async function presentIncomingMessagePush(input: {
   id?: string;
   conversationId?: string;
@@ -48,7 +59,10 @@ export async function presentIncomingMessagePush(input: {
   if (!conversationId || !senderId) return;
   if (messageId && recentIds.has(messageId)) return;
   if (conversationId === getOpenChatForPush()) return;
-  if (AppState.currentState !== 'active') return;
+  if (!canPresentMessagePush(conversationId, senderId)) return;
+
+  const state = AppState.currentState;
+  if (state !== 'active' && isRemotePushAvailable()) return;
 
   if (messageId) rememberMessage(messageId);
 
