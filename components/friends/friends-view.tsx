@@ -161,29 +161,41 @@ export function FriendsView() {
         }
         return;
       }
-      const [rows, requests] = await Promise.all([
-        fetchSuggestedUsers(16),
-        listFriendRequests('incoming'),
-      ]);
-      const enriched = await withFriendshipStatuses(rows);
-      const requestIds = new Set(requests.map((item) => item.userId));
-      setIncomingRequests(requests);
-      if (requests.length > 0 && !openedRequestsRef.current) {
-        openedRequestsRef.current = true;
-        setTab('requests');
-      }
-      setSuggestions(
-        enriched.filter(
-          (row) =>
-            row.id !== user?.id &&
-            row.friendStatus !== 'friends' &&
-            row.friendStatus !== 'incoming' &&
-            !requestIds.has(row.supabaseId || row.id),
-        ),
+
+      const requestsResult = await listFriendRequests('incoming').then(
+        (rows) => ({ ok: true as const, rows }),
+        (error) => ({ ok: false as const, error }),
       );
+      if (requestsResult.ok) {
+        setIncomingRequests(requestsResult.rows);
+        if (requestsResult.rows.length > 0 && !openedRequestsRef.current) {
+          openedRequestsRef.current = true;
+          setTab('requests');
+        }
+      } else {
+        console.warn('list_friend_requests failed', requestsResult.error);
+      }
+
+      try {
+        const rows = await fetchSuggestedUsers(16);
+        const enriched = await withFriendshipStatuses(rows);
+        const requestIds = new Set(
+          (requestsResult.ok ? requestsResult.rows : []).map((item) => item.userId),
+        );
+        setSuggestions(
+          enriched.filter(
+            (row) =>
+              row.id !== user?.id &&
+              row.friendStatus !== 'friends' &&
+              row.friendStatus !== 'incoming' &&
+              !requestIds.has(row.supabaseId || row.id),
+          ),
+        );
+      } catch {
+        // Keep any previously loaded suggestions on soft failure.
+      }
     } catch {
-      setSuggestions(seedSuggestions(user?.id));
-      setIncomingRequests([]);
+      // Auth / unexpected failures — do not wipe real pending requests.
     } finally {
       setSuggestionsLoading(false);
       setRequestsLoading(false);

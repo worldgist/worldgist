@@ -322,8 +322,9 @@ export async function listFriendRequests(
   if (!isSupabaseConfigured) return [];
   const { data, error } = await supabase.rpc('list_friend_requests', { p_direction: direction });
   if (error) {
-    if (!isMissingRpc(error)) logError('api', error, { action: 'list_friend_requests' });
-    return [];
+    logError('api', error, { action: 'list_friend_requests' });
+    if (isMissingRpc(error)) return [];
+    throw error;
   }
   const payload = data as { data?: unknown } | unknown[];
   const rows = Array.isArray(payload)
