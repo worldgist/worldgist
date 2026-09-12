@@ -1,3 +1,4 @@
+import { notifyPeerInbox } from '@/lib/inbox-notify';
 import { logError } from '@/lib/log';
 import { createId } from '@/lib/post-id';
 import { startTimer } from '@/lib/metrics';
@@ -10,6 +11,7 @@ export type InsertedLiveMessage = {
   clientMessageId?: string;
   createdAt?: string;
   seq?: number;
+  peerId?: string;
 };
 
 /**
@@ -28,7 +30,7 @@ export async function insertLiveMessage(input: {
   replyToId?: string;
 }): Promise<InsertedLiveMessage | null> {
   if (!isSupabaseConfigured) return null;
-  await requireSession();
+  const senderId = input.senderId || (await requireSession());
   const done = startTimer();
   const id = input.id ?? createId();
   const clientMessageId = input.clientMessageId ?? id;
@@ -46,12 +48,13 @@ export async function insertLiveMessage(input: {
     rpcArgs.p_reply_to_id = input.replyToId;
   }
 
-  const parsePayload = (data: unknown): InsertedLiveMessage => {
+  const finish = (data: unknown): InsertedLiveMessage => {
     const payload = data as {
       id?: string;
       client_message_id?: string;
       created_at?: string;
       seq?: number | string;
+      peer_id?: string;
     } | null;
     const seqRaw = payload?.seq;
     const seq =
@@ -60,12 +63,23 @@ export async function insertLiveMessage(input: {
         : typeof seqRaw === 'string' && seqRaw.trim()
           ? Number(seqRaw)
           : undefined;
-    return {
+    const peerId = typeof payload?.peer_id === 'string' && payload.peer_id ? payload.peer_id : undefined;
+    const inserted: InsertedLiveMessage = {
       id: payload?.id || id,
       clientMessageId: payload?.client_message_id || clientMessageId,
       createdAt: typeof payload?.created_at === 'string' ? payload.created_at : undefined,
       seq: typeof seq === 'number' && Number.isFinite(seq) ? seq : undefined,
+      peerId,
     };
+    notifyPeerInbox(inserted.peerId, {
+      conversationId: input.conversationId,
+      senderId,
+      messageId: inserted.id,
+      body,
+      mediaKind: input.mediaKind,
+      createdAt: inserted.createdAt,
+    });
+    return inserted;
   };
 
   const { data, error } = await supabase.rpc('send_own_message', rpcArgs);
@@ -84,7 +98,7 @@ export async function insertLiveMessage(input: {
       }
       done('db.latency', { rpc: 'send_own_message' });
       done('api.latency', { action: 'send_message' });
-      return parsePayload(retry.data);
+      return finish(retry.data);
     }
     done('db.latency', { rpc: 'send_own_message', error: '1' });
     logError('api', error, { action: 'send_message' });
@@ -92,5 +106,5 @@ export async function insertLiveMessage(input: {
   }
   done('db.latency', { rpc: 'send_own_message' });
   done('api.latency', { action: 'send_message' });
-  return parsePayload(data);
+  return finish(data);
 }

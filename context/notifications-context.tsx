@@ -19,13 +19,13 @@ import { setMessagePushEnabled } from '@/lib/message-push-gate';
 import { isLivePostId } from '@/lib/post-id';
 import { recordMetric } from '@/lib/metrics';
 import { queryKeys } from '@/lib/query-keys';
+import { attachNotificationActors, mergeNotificationActor } from '@/lib/notification-actors';
 import {
   dbNotificationToApp,
   notificationRowUnread,
   subscribeNotificationBell,
 } from '@/lib/realtime';
 import { isSupabaseConfigured } from '@/lib/supabase';
-import { invalidateNotificationsUnread } from '@/lib/upstash-cache';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -97,6 +97,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState(ALL_PREFS);
   /** Skip optimistic unread double-count when we already applied a local mark-read. */
   const localReadRef = useRef<Set<string>>(new Set());
+  const unreadRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unreadRefreshInflight = useRef<Promise<void> | null>(null);
 
   const query = useQuery({
     queryKey: key,
@@ -106,7 +108,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       }
       const [list, count] = await Promise.all([
         getNotifications(40),
-        getUnreadNotificationCount({ bypass: true }),
+        // Prefer Upstash when fresh — bypass was rewriting the cache on every refetch.
+        getUnreadNotificationCount(),
       ]);
       const items =
         list.status === 'success'
@@ -135,17 +138,34 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshUnreadTotal = useCallback(
-    async (mode: 'exact' | 'floor' = 'exact') => {
+    (mode: 'exact' | 'floor' = 'exact') => {
       if (!userId) return;
-      await invalidateNotificationsUnread(userId);
-      const count = await getUnreadNotificationCount({ bypass: true });
-      patchCache((current) => ({
-        ...current,
-        unreadTotal: mode === 'floor' ? Math.max(current.unreadTotal, count) : count,
-      }));
+      if (unreadRefreshTimer.current) clearTimeout(unreadRefreshTimer.current);
+      unreadRefreshTimer.current = setTimeout(() => {
+        unreadRefreshTimer.current = null;
+        if (unreadRefreshInflight.current) return;
+        unreadRefreshInflight.current = (async () => {
+          try {
+            // Single bypass write — no prior invalidate (that caused DEL+SET storms).
+            const count = await getUnreadNotificationCount({ bypass: true });
+            patchCache((current) => ({
+              ...current,
+              unreadTotal: mode === 'floor' ? Math.max(current.unreadTotal, count) : count,
+            }));
+          } finally {
+            unreadRefreshInflight.current = null;
+          }
+        })();
+      }, 1200);
     },
     [patchCache, userId],
   );
+
+  useEffect(() => {
+    return () => {
+      if (unreadRefreshTimer.current) clearTimeout(unreadRefreshTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -192,12 +212,21 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
               ? current.items
               : [mapped, ...current.items],
           }));
+          void attachNotificationActors([mapped]).then(([enriched]) => {
+            if (!enriched?.actorName && !enriched?.actorHandle) return;
+            patchCache((current) => ({
+              ...current,
+              items: current.items.map((item) =>
+                item.id === enriched.id ? mergeNotificationActor(item, enriched) : item,
+              ),
+            }));
+          });
         }
         if (notificationRowUnread(row)) {
           patchCache((current) => ({ ...current, unreadTotal: current.unreadTotal + 1 }));
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
-        void refreshUnreadTotal('floor');
+        // Optimistic badge already updated — skip immediate remote recount.
         const createdAt = typeof row.created_at === 'string' ? row.created_at : undefined;
         if (createdAt) {
           recordMetric('realtime.latency', Date.now() - new Date(createdAt).getTime());
@@ -211,7 +240,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
             const index = current.items.findIndex((item) => item.id === mapped.id);
             if (index < 0) return { ...current, items: [mapped, ...current.items] };
             const copy = current.items.slice();
-            copy[index] = mapped;
+            copy[index] = mergeNotificationActor(current.items[index], mapped);
             return { ...current, items: copy };
           });
         } else if (id) {
@@ -239,7 +268,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         } else if (wasUnread === false && isUnread) {
           patchCache((current) => ({ ...current, unreadTotal: current.unreadTotal + 1 }));
         } else if (!knewOld) {
-          void refreshUnreadTotal('floor');
+          // Replica identity DEFAULT often omits old row — debounce instead of hammering cache.
+          refreshUnreadTotal('floor');
         }
       },
       onDelete: (row) => {
@@ -253,18 +283,20 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         }));
       },
       onStatus: (status) => {
+        // Avoid invalidate-on-every-SUBSCRIBE (reconnect loops rewrite Upstash every few hundred ms).
         if (status === 'SUBSCRIBED') {
-          void queryClient.invalidateQueries({ queryKey: key });
+          refreshUnreadTotal('floor');
         }
       },
     });
-  }, [key, patchCache, queryClient, refreshUnreadTotal, userId]);
+  }, [patchCache, refreshUnreadTotal, userId]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !userId) return;
     const app = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
-      void queryClient.invalidateQueries({ queryKey: key });
+      // Soft refresh — unread uses cache; list only if stale.
+      void queryClient.invalidateQueries({ queryKey: key, refetchType: 'active' });
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations(userId) });
     });
     return () => app.remove();

@@ -5,7 +5,7 @@ import { fetchLastSeenAt, touchOwnLastSeen } from '@/lib/last-seen';
 import { presentIncomingMessagePush } from '@/lib/message-push';
 import { setMessagePushMuteChecker } from '@/lib/message-push-gate';
 import { recordMetric } from '@/lib/metrics';
-import { onRealtimeStatus, openRealtimeChannel, openSharedRealtimeChannel, realtimeChannels } from '@/lib/realtime';
+import { onRealtimeStatus, openSharedRealtimeChannel, realtimeChannels } from '@/lib/realtime';
 import { isLivePostId } from '@/lib/post-id';
 import { setOpenChatForPush } from '@/lib/push';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -98,44 +98,83 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
-    const channel = openRealtimeChannel(realtimeChannels.inbox(user.id))
+    const recent = new Set<string>();
+    const remember = (key: string) => {
+      recent.add(key);
+      setTimeout(() => recent.delete(key), 8_000);
+    };
+
+    const applyInbox = (row: {
+      conversationId?: string;
+      senderId?: string;
+      id?: string;
+      body?: string | null;
+      mediaKind?: string | null;
+      createdAt?: string;
+    }) => {
+      const conversationId = row.conversationId;
+      if (!conversationId || !isLivePostId(conversationId)) return;
+      if (activeRef.current === conversationId) return;
+      const stamp = row.createdAt || row.id || String(Date.now());
+      const key = `${conversationId}:${stamp}`;
+      if (recent.has(key)) return;
+      remember(key);
+      if (row.createdAt) {
+        recordMetric('realtime.latency', Date.now() - new Date(row.createdAt).getTime());
+      }
+      const senderId = row.senderId;
+      if (
+        senderId &&
+        (isUserBlockedRef.current(conversationId, senderId) ||
+          isMessageBlockedRef.current(conversationId, senderId))
+      ) {
+        return;
+      }
+      addUnread(conversationId, 1);
+      setInboxTick((current) => current + 1);
+      if (senderId && isUserMutedRef.current(conversationId, senderId)) return;
+      void presentIncomingMessagePush({
+        id: row.id,
+        conversationId,
+        senderId,
+        body: row.body,
+        mediaKind: row.mediaKind,
+      });
+    };
+
+    const channel = openSharedRealtimeChannel(realtimeChannels.inbox(user.id), {
+      config: { broadcast: { self: false } },
+    })
+      .on('broadcast', { event: 'inbox' }, (payload) => {
+        const data = (payload.payload ?? {}) as Record<string, unknown>;
+        applyInbox({
+          conversationId: typeof data.conversationId === 'string' ? data.conversationId : undefined,
+          senderId: typeof data.senderId === 'string' ? data.senderId : undefined,
+          id: typeof data.id === 'string' ? data.id : undefined,
+          body: typeof data.body === 'string' ? data.body : null,
+          mediaKind: typeof data.mediaKind === 'string' ? data.mediaKind : null,
+          createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
+        });
+      })
       .on(
         'postgres_changes',
         {
-          event: 'INSERT',
+          event: 'UPDATE',
           schema: 'public',
-          table: 'messages',
+          table: 'conversation_members',
+          filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
-          const row = payload.new as {
-            id?: string;
+          const next = payload.new as {
             conversation_id?: string;
-            sender_id?: string;
-            body?: string | null;
-            media_kind?: string | null;
-            created_at?: string;
+            last_message_at?: string | null;
           };
-          if (row.created_at) {
-            recordMetric('realtime.latency', Date.now() - new Date(row.created_at).getTime());
-          }
-          // Filter client-side: `sender_id=neq.*` realtime filters are unreliable.
-          if (!row.conversation_id || !row.sender_id || row.sender_id === user.id) return;
-          if (activeRef.current === row.conversation_id) return;
-          if (
-            isUserBlockedRef.current(row.conversation_id, row.sender_id) ||
-            isMessageBlockedRef.current(row.conversation_id, row.sender_id)
-          ) {
-            return;
-          }
-          addUnread(row.conversation_id, 1);
-          setInboxTick((current) => current + 1);
-          if (isUserMutedRef.current(row.conversation_id, row.sender_id)) return;
-          void presentIncomingMessagePush({
-            id: row.id,
-            conversationId: row.conversation_id,
-            senderId: row.sender_id,
-            body: row.body,
-            mediaKind: row.media_kind,
+          const prev = payload.old as { last_message_at?: string | null };
+          if (!next.conversation_id || !next.last_message_at) return;
+          if (prev.last_message_at === next.last_message_at) return;
+          applyInbox({
+            conversationId: next.conversation_id,
+            createdAt: next.last_message_at,
           });
         },
       )

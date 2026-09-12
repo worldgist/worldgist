@@ -410,10 +410,14 @@ export default function ChatThreadScreen() {
     }
   }, [conversationId, id]);
 
+  const loadedAtRef = useRef(0);
+  const skipFirstReadyRef = useRef(true);
+
   const catchUpMessages = useCallback(() => {
     if (!conversationId || !user?.id) return;
     // Newest page only — merge by id / clientMessageId; keep already-loaded older history.
     void fetchLiveMessagesPage(conversationId, user.id).then((page) => {
+      loadedAtRef.current = Date.now();
       if (!page.messages.length) return;
       const timed = applyDisappearExpiry(page.messages, disappearingRef.current);
       setMessages((current) => sortChatMessagesChronologically(mergeChatMessages(current, timed)));
@@ -422,6 +426,14 @@ export default function ChatThreadScreen() {
       if (!page.nextCursor) setHasMoreOlder(false);
     });
   }, [conversationId, user?.id]);
+
+  const onRealtimeReady = useCallback(() => {
+    if (skipFirstReadyRef.current) {
+      skipFirstReadyRef.current = false;
+      return;
+    }
+    catchUpMessages();
+  }, [catchUpMessages]);
 
   const loadOlderMessages = useCallback(() => {
     if (!conversationId || !user?.id || !olderCursor || !hasMoreOlder) return;
@@ -506,7 +518,7 @@ export default function ChatThreadScreen() {
     onPeerRead,
     onPeerDelivered,
     onMessageDeleted,
-    onReady: catchUpMessages,
+    onReady: onRealtimeReady,
     enabled: chatFocused,
   });
   const broadcastMessageRef = useRef(broadcastMessage);
@@ -574,6 +586,8 @@ export default function ChatThreadScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!liveChat || !conversationId || !user?.id) return;
+      if (!loadedAtRef.current) return;
+      if (Date.now() - loadedAtRef.current < 15_000) return;
       catchUpMessages();
     }, [catchUpMessages, conversationId, liveChat, user?.id]),
   );
@@ -581,11 +595,14 @@ export default function ChatThreadScreen() {
   useEffect(() => {
     if (!liveId || !conversationId || !user?.id) return;
     let alive = true;
+    skipFirstReadyRef.current = true;
+    loadedAtRef.current = 0;
     setOlderCursor(null);
     setHasMoreOlder(true);
     stickToBottomRef.current = true;
     void fetchLiveMessagesPage(conversationId, user.id).then((page) => {
       if (!alive) return;
+      loadedAtRef.current = Date.now();
       if (!page.messages.length) {
         setOlderCursor(null);
         setHasMoreOlder(false);

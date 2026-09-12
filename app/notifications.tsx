@@ -9,13 +9,16 @@ import { useNotifications } from '@/context/notifications-context';
 import { useProfile } from '@/context/profile-context';
 import { useStatus } from '@/context/status-context';
 import { confirmFriendRequestFromUser, deleteFriendRequestFromUser } from '@/lib/api';
+import { authorLiteToAccountPreview, fetchAuthorsLite } from '@/lib/author-lite';
 import { toSafeUserMessage } from '@/lib/errors';
+import { notificationActorName } from '@/lib/notification-actors';
 import { openNotificationDestination } from '@/lib/open-notification';
+import { isLivePostId } from '@/lib/post-id';
 import { initialsFromName } from '@/lib/profile-format';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -86,13 +89,13 @@ type Section = { title: string; data: AppNotification[] };
 export default function NotificationsScreen() {
   const { items, unreadCount, markRead, markUnread, markAllRead, removeItem, reload, isStale } =
     useNotifications();
-  const { profile, accountById } = useProfile();
+  const { profile, accountById, rememberAccount } = useProfile();
   const { mine, recent, viewed, openStatus } = useStatus();
   const [tab, setTab] = useState<TabId>('all');
   const [query, setQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [friendBusyId, setFriendBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const friendInFlight = useRef(new Set<string>());
 
   useFocusEffect(
     useCallback(() => {
@@ -120,6 +123,8 @@ export default function NotificationsScreen() {
       const hay = [
         actor?.name,
         actor?.handle,
+        item.actorName,
+        item.actorHandle,
         item.preview,
         item.topicLabel,
         actionCopy(item),
@@ -145,38 +150,62 @@ export default function NotificationsScreen() {
     return accountById(id) ?? getAccount(id);
   }
 
+  useEffect(() => {
+    const ids = [
+      ...new Set(
+        items
+          .map((item) => item.actorId)
+          .filter((id): id is string => Boolean(id && isLivePostId(id) && !accountById(id))),
+      ),
+    ];
+    if (!ids.length) return;
+    let cancelled = false;
+    void fetchAuthorsLite(ids).then((authors) => {
+      if (cancelled) return;
+      for (const author of authors.values()) {
+        rememberAccount(authorLiteToAccountPreview(author));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountById, items, rememberAccount]);
+
   async function onConfirmFriend(item: AppNotification) {
-    if (friendBusyId) return;
-    setFriendBusyId(item.id);
+    if (friendInFlight.current.has(item.id)) return;
+    friendInFlight.current.add(item.id);
+    // Optimistic: clear the request row immediately (no spinner).
+    markRead(item.id);
+    removeItem(item.id);
     try {
       const result = await confirmFriendRequestFromUser(item.actorId);
       if (result.status === 'error') {
         Alert.alert('Friends', result.error?.message || 'Could not confirm that friend request.');
-        return;
+        void reload();
       }
-      markRead(item.id);
-      removeItem(item.id);
     } catch (error) {
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
+      void reload();
     } finally {
-      setFriendBusyId(null);
+      friendInFlight.current.delete(item.id);
     }
   }
 
   async function onDeleteFriend(item: AppNotification) {
-    if (friendBusyId) return;
-    setFriendBusyId(item.id);
+    if (friendInFlight.current.has(item.id)) return;
+    friendInFlight.current.add(item.id);
+    removeItem(item.id);
     try {
       const result = await deleteFriendRequestFromUser(item.actorId);
       if (result.status === 'error') {
         Alert.alert('Friends', result.error?.message || 'Could not delete that friend request.');
-        return;
+        void reload();
       }
-      removeItem(item.id);
     } catch (error) {
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not delete that friend request.'));
+      void reload();
     } finally {
-      setFriendBusyId(null);
+      friendInFlight.current.delete(item.id);
     }
   }
 
@@ -204,7 +233,14 @@ export default function NotificationsScreen() {
   }
 
   function onLongPress(item: AppNotification) {
-    Alert.alert(actorFor(item.actorId)?.name ?? 'Notification', undefined, [
+    Alert.alert(
+      notificationActorName(
+        item.kind,
+        actorFor(item.actorId)?.handle ?? item.actorHandle,
+        actorFor(item.actorId)?.name ?? item.actorName,
+      ),
+      undefined,
+      [
       {
         text: item.unread ? 'Mark as read' : 'Mark as unread',
         onPress: () => (item.unread ? markRead(item.id) : markUnread(item.id)),
@@ -326,19 +362,23 @@ export default function NotificationsScreen() {
         renderItem={({ item }) => {
           const actor = actorFor(item.actorId);
           const friendRequest = isFriendRequestKind(item.kind);
+          const actorName = notificationActorName(
+            item.kind,
+            actor?.handle ?? item.actorHandle,
+            actor?.name ?? item.actorName,
+          );
           return (
             <NotificationRow
               item={item}
-              actorName={actor?.name ?? item.actorName ?? 'Someone'}
+              actorName={actorName}
               actorHandle={actor?.handle ?? item.actorHandle ?? ''}
-              actorInitials={actor?.initials ?? initialsFromName(item.actorName ?? 'Someone')}
+              actorInitials={actor?.initials ?? initialsFromName(actorName)}
               actorColor={actor?.color ?? AuthColors.primary}
               actorVerified={actor?.verified ?? item.actorVerified}
               actorUri={actor?.avatarUri ?? item.actorAvatar}
               body={actionCopy(item)}
               onPress={() => void openItem(item)}
               onLongPress={() => onLongPress(item)}
-              friendBusy={friendBusyId === item.id}
               onConfirmFriend={friendRequest ? () => void onConfirmFriend(item) : undefined}
               onDeleteFriend={friendRequest ? () => void onDeleteFriend(item) : undefined}
             />

@@ -55,7 +55,7 @@ function loadNative(): NativeWebRtc | null {
 function iceServers(): IceServer[] {
   const servers: IceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ];
   const turn = (process.env.EXPO_PUBLIC_TURN_URL ?? '').trim();
   if (turn) {
@@ -81,6 +81,7 @@ export function createPeerConnection() {
   if (!Ctor) throw new Error('Voice and video calls need a development build on this device.');
   return new Ctor({
     iceServers: iceServers(),
+    iceCandidatePoolSize: 4,
     // @ts-expect-error unified-plan is default on modern WebRTC
     sdpSemantics: 'unified-plan',
   });
@@ -93,8 +94,10 @@ async function requestCallPermissions() {
       requestCameraPermissionsAsync?: () => Promise<unknown>;
       requestMicrophonePermissionsAsync?: () => Promise<unknown>;
     };
-    await Camera.requestMicrophonePermissionsAsync?.();
-    await Camera.requestCameraPermissionsAsync?.();
+    await Promise.all([
+      Camera.requestMicrophonePermissionsAsync?.(),
+      Camera.requestCameraPermissionsAsync?.(),
+    ]);
   } catch {
     // WebRTC will prompt or throw from getUserMedia
   }
@@ -104,7 +107,14 @@ export async function getCallMedia(video: boolean): Promise<MediaStreamLike> {
   await requestCallPermissions();
   const constraints: MediaStreamConstraints = {
     audio: { echoCancellation: true, noiseSuppression: true },
-    video: video ? { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } } : false,
+    video: video
+      ? {
+          facingMode: 'user',
+          width: { min: 640, ideal: 1280, max: 1920 },
+          height: { min: 360, ideal: 720, max: 1080 },
+          frameRate: { ideal: 30, max: 30 },
+        }
+      : false,
   };
   const native = loadNative();
   if (native?.mediaDevices?.getUserMedia) {
@@ -120,7 +130,12 @@ export async function getCameraTrack(facing: 'front' | 'back'): Promise<MediaTra
   stream.getAudioTracks().forEach((item) => item.stop());
   if (track && 'applyConstraints' in track) {
     try {
-      await (track as MediaStreamTrack).applyConstraints({ facingMode });
+      await (track as MediaStreamTrack).applyConstraints({
+        facingMode,
+        width: { min: 640, ideal: 1280, max: 1920 },
+        height: { min: 360, ideal: 720, max: 1080 },
+        frameRate: { ideal: 30, max: 30 },
+      });
     } catch {
       // device may ignore facingMode after capture
     }

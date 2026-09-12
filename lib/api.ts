@@ -5,6 +5,7 @@ import type { AppNotification } from '@/constants/notifications';
 import { BELL_EXCLUDED_KINDS, isBellNotificationKind } from '@/constants/notifications';
 import type { NewsPost } from '@/constants/news';
 import { empty, fail, ok, runMutation, runQuery, withRetry, type ApiResult, type FeedPagePayload, type Paginated } from '@/lib/api-result';
+import { attachNotificationActors } from '@/lib/notification-actors';
 import { dbNotificationToApp } from '@/lib/realtime';
 import type { FeedCursor } from '@/lib/feed-cache';
 import { fetchLiveMessages } from '@/lib/live-chat';
@@ -176,7 +177,8 @@ async function listNotificationsFromTable(limit: number) {
       conversation_id: messages?.conversation_id ?? null,
     };
   });
-  return mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
+  const mapped = mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
+  return attachNotificationActors(mapped);
 }
 
 export async function markAllNotificationsRead() {
@@ -254,7 +256,8 @@ export async function getNotifications(limit = 20): Promise<ApiResult<Paginated<
       | Record<string, unknown>[]
       | { data?: Record<string, unknown>[]; nextCursor?: string | null; next_cursor?: string | null };
     const rows = Array.isArray(payload) ? payload : (payload.data ?? []);
-    const items = mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
+    const mapped = mapNotificationRows(rows).filter((item) => isBellNotificationKind(item.kind));
+    const items = await attachNotificationActors(mapped);
     const nextCursor = Array.isArray(payload) ? null : (payload.nextCursor ?? payload.next_cursor ?? null);
     return { items, nextCursor, hasMore: Boolean(nextCursor) };
   }, 'Could not load notifications.');

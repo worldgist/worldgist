@@ -11,10 +11,13 @@ import { getNewsById, type NewsPost } from '@/constants/news';
 import { postShareLink, postShareMessage, useEngagement } from '@/context/engagement-context';
 import { getPost } from '@/lib/api';
 import { isLivePostId } from '@/lib/post-id';
+import { findCachedPost } from '@/lib/query-cache-patch';
+import { queryKeys } from '@/lib/query-keys';
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -43,16 +46,27 @@ function paramValue(value: string | string[] | undefined) {
 /** Facebook-style post detail with inline comments. */
 export default function NewsDetailScreen() {
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string; commentId?: string; replyId?: string }>();
   const postId = paramValue(params.id);
   const focusCommentId = paramValue(params.commentId);
   const highlightReplyId = paramValue(params.replyId);
   const { getPost: getLocalPost, createdPosts, openShare } = useEngagement();
   const seeded = postId ? getNewsById(postId) : undefined;
-  const [post, setPost] = useState<NewsPost | undefined>(
-    () => (postId ? getLocalPost(postId) : undefined) ?? seeded,
-  );
-  const [loading, setLoading] = useState(Boolean(postId && isLivePostId(postId) && !post));
+
+  const cachedPost = useMemo(() => {
+    if (!postId) return undefined;
+    return (
+      getLocalPost(postId) ??
+      createdPosts.find((item) => item.id === postId) ??
+      findCachedPost(queryClient, postId) ??
+      seeded
+    );
+  }, [createdPosts, getLocalPost, postId, queryClient, seeded]);
+
+  const [post, setPost] = useState<NewsPost | undefined>(cachedPost);
+  // Only block the whole screen when we have nothing to show yet.
+  const [loading, setLoading] = useState(Boolean(postId && isLivePostId(postId) && !cachedPost));
   const [sort, setSort] = useState<SortId>('relevant');
   const [sortOpen, setSortOpen] = useState(false);
   const composerRef = useRef<PostThreadComposerHandle>(null);
@@ -70,23 +84,36 @@ export default function NewsDetailScreen() {
   useEffect(() => {
     if (!postId) return;
     const local =
-      getLocalPost(postId) ?? createdPosts.find((item) => item.id === postId) ?? getNewsById(postId);
-    if (local) setPost(local);
+      getLocalPost(postId) ??
+      createdPosts.find((item) => item.id === postId) ??
+      findCachedPost(queryClient, postId) ??
+      getNewsById(postId);
+    if (local) {
+      setPost(local);
+      setLoading(false);
+    }
     if (!isLivePostId(postId)) {
       setLoading(false);
       return;
     }
     let alive = true;
-    setLoading(!local);
+    // Cold load only — never blank an already-shown post when context identity churns.
+    if (!local) setLoading(true);
     void getPost(postId).then((result) => {
       if (!alive) return;
-      if (result.status === 'success' && result.data) setPost(result.data);
+      if (result.status === 'success' && result.data) {
+        setPost(result.data);
+        queryClient.setQueryData(queryKeys.post(postId), result.data);
+      }
       setLoading(false);
     });
     return () => {
       alive = false;
     };
-  }, [createdPosts, getLocalPost, postId]);
+    // Intentionally postId-only: getLocalPost / createdPosts identity changes on like and
+    // must not remount this screen into a spinner.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cold load keyed by postId
+  }, [postId, queryClient]);
 
   const tryScrollToFocus = useCallback(() => {
     const targetId = focusCommentId;
@@ -150,7 +177,7 @@ export default function NewsDetailScreen() {
         </Pressable>
       </View>
 
-      {loading ? (
+      {loading && !post ? (
         <View style={styles.center}>
           <ActivityIndicator color={AuthColors.primary} />
         </View>
@@ -162,6 +189,7 @@ export default function NewsDetailScreen() {
           <PostThreadRoot
             postId={post.id}
             active
+            sort={sort}
             focusCommentId={focusCommentId}
             highlightReplyId={highlightReplyId}
             onCommentLayout={onCommentLayout}>
@@ -171,11 +199,7 @@ export default function NewsDetailScreen() {
               contentContainerStyle={styles.scroll}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}>
-              <HomePostCard
-                post={post}
-                detail
-                onCommentPress={focusComposer}
-              />
+              <HomePostCard post={post} detail onCommentPress={focusComposer} />
 
               <View
                 style={styles.commentsCard}

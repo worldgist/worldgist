@@ -30,9 +30,21 @@ type ProfilePhotoViewerProps = {
   onEdit?: () => void;
 };
 
-function fallbackTopInset() {
+/** iOS Modal trees often report insets.top = 0; never treat 0 as a real inset. */
+function resolveTopInset(insetTop: number) {
+  if (insetTop > 0) return insetTop;
+  const metricTop = initialWindowMetrics?.insets.top ?? 0;
+  if (metricTop > 0) return metricTop;
   if (Platform.OS === 'android') return RNStatusBar.currentHeight ?? 24;
-  return initialWindowMetrics?.insets.top ?? 47;
+  // Notch / Dynamic Island devices — keep controls below the status area.
+  return 59;
+}
+
+function resolveBottomInset(insetBottom: number) {
+  if (insetBottom > 0) return insetBottom;
+  const metricBottom = initialWindowMetrics?.insets.bottom ?? 0;
+  if (metricBottom > 0) return metricBottom;
+  return Platform.OS === 'ios' ? 20 : 12;
 }
 
 function ViewerBody({
@@ -44,8 +56,8 @@ function ViewerBody({
 }: Omit<ProfilePhotoViewerProps, 'visible'>) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const topPad = Math.max(insets.top, fallbackTopInset()) + 4;
-  const bottomPad = Math.max(insets.bottom, initialWindowMetrics?.insets.bottom ?? 0, 12);
+  const topPad = resolveTopInset(insets.top) + 8;
+  const bottomPad = resolveBottomInset(insets.bottom) + 8;
   const title = kind === 'cover' ? 'Cover photo' : name || 'Profile picture';
 
   const imageStyle = useMemo(() => {
@@ -62,15 +74,29 @@ function ViewerBody({
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      <View style={[styles.top, { paddingTop: topPad, paddingBottom: 8 }]}>
-        <Pressable onPress={onClose} hitSlop={12} style={styles.closeBtn} accessibilityLabel="Close">
-          <Ionicons name="close" size={24} color={AuthColors.white} />
+      <View style={[styles.top, { paddingTop: topPad, paddingBottom: 10 }]}>
+        <Pressable
+          onPress={onClose}
+          hitSlop={16}
+          style={styles.closeBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Go back">
+          <Ionicons
+            name={Platform.OS === 'ios' ? 'chevron-back' : 'arrow-back'}
+            size={28}
+            color={AuthColors.white}
+          />
         </Pressable>
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
         {onEdit ? (
-          <Pressable onPress={onEdit} hitSlop={12} style={styles.closeBtn} accessibilityLabel="Edit">
+          <Pressable
+            onPress={onEdit}
+            hitSlop={16}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Edit">
             <Ionicons name="create-outline" size={22} color={AuthColors.white} />
           </Pressable>
         ) : (
@@ -78,14 +104,14 @@ function ViewerBody({
         )}
       </View>
 
-      <View style={[styles.stage, { paddingBottom: bottomPad }]}>
+      <Pressable style={[styles.stage, { paddingBottom: bottomPad }]} onPress={onClose}>
         <Image
           source={{ uri }}
           style={imageStyle}
           contentFit={kind === 'cover' ? 'contain' : 'cover'}
           accessibilityLabel={title}
         />
-      </View>
+      </Pressable>
     </View>
   );
 }
@@ -101,7 +127,13 @@ export function ProfilePhotoViewer({
   if (!visible || !uri) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      statusBarTranslucent
+      presentationStyle="overFullScreen">
       {/* Modal creates a new native tree — re-provide safe-area or insets are 0 on iOS. */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics ?? undefined}>
         <ViewerBody kind={kind} uri={uri} name={name} onClose={onClose} onEdit={onEdit} />
@@ -116,21 +148,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
   },
   top: {
-    zIndex: 2,
+    zIndex: 4,
+    elevation: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 4,
+    backgroundColor: 'rgba(0,0,0,0.55)',
   },
   closeBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeSpacer: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
   },
   title: {
     flex: 1,

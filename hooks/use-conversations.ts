@@ -110,8 +110,8 @@ export function useConversations(enabled = true) {
 
   const reload = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: key });
-    await query.refetch();
-  }, [key, query, queryClient]);
+    await queryClient.refetchQueries({ queryKey: key });
+  }, [key, queryClient]);
 
   const items = query.data ?? getConversationCache();
   const loading = query.isPending && items.length === 0 && diskReady;

@@ -74,7 +74,7 @@ export default function CallScreen() {
 
   useEffect(() => {
     if (live || phase !== 'ringing') return;
-    const connect = setTimeout(() => setDemoPhase('connected'), 2200);
+    const connect = setTimeout(() => setDemoPhase('connected'), 400);
     return () => clearTimeout(connect);
   }, [live, phase]);
 
@@ -392,8 +392,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 210,
-    width: 112,
-    height: 152,
+    width: 156,
+    height: 208,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 2,

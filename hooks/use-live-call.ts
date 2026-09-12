@@ -53,10 +53,12 @@ export function useLiveCallSession(options: {
   const pendingOffer = useRef<string | null>(null);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const makingOffer = useRef(false);
+  const localDescReady = useRef(Promise.resolve());
   const ended = useRef(false);
   const connectedAt = useRef<number | null>(null);
   const incomingRef = useRef(options.incoming);
   incomingRef.current = options.incoming;
+  const acceptedRef = useRef(!options.incoming);
   const videoRef = useRef(options.wantVideo);
   videoRef.current = options.wantVideo;
   const callIdRef = useRef(options.callId);
@@ -113,44 +115,67 @@ export function useLiveCallSession(options: {
     setPhase('connected');
   }, []);
 
+  const persistSdp = useCallback((role: 'offer' | 'answer', sdp: string) => {
+    const callId = callIdRef.current;
+    if (!callId) return;
+    void saveCallSdp(callId, role, sdp);
+  }, []);
+
   const applyRemoteSdp = useCallback(
     async (sdp: { type?: string; sdp?: string }) => {
       const pc = pcRef.current;
       if (!pc || !sdp?.sdp || !sdp.type || pc.signalingState === 'closed') return;
+      await localDescReady.current;
+      if (pc.signalingState === 'closed') return;
       await pc.setRemoteDescription({ type: sdp.type as RTCSdpType, sdp: sdp.sdp });
       if (sdp.type !== 'offer') return;
       const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      const local = pc.localDescription;
-      const callId = callIdRef.current;
-      if (local?.sdp && callId) {
-        await saveCallSdp(callId, 'answer', local.sdp);
-        send({ type: 'answer', sdp: { type: local.type, sdp: local.sdp } });
+      localDescReady.current = pc.setLocalDescription(answer).then(() => undefined);
+      if (answer.sdp) {
+        send({ type: 'answer', sdp: { type: answer.type, sdp: answer.sdp } });
+        persistSdp('answer', answer.sdp);
       }
+      await localDescReady.current;
     },
-    [send],
+    [persistSdp, send],
   );
 
   const createOffer = useCallback(async () => {
     const pc = pcRef.current;
-    const callId = callIdRef.current;
-    if (!pc || !callId || makingOffer.current || pc.signalingState !== 'stable') return;
+    if (!pc || !callIdRef.current || makingOffer.current || pc.signalingState !== 'stable') return;
     makingOffer.current = true;
     try {
       const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
-      await pc.setLocalDescription(offer);
-      const local = pc.localDescription;
-      if (local?.sdp) {
-        await saveCallSdp(callId, 'offer', local.sdp);
-        send({ type: 'offer', sdp: { type: local.type, sdp: local.sdp } });
+      localDescReady.current = pc.setLocalDescription(offer).then(() => undefined);
+      if (offer.sdp) {
+        send({ type: 'offer', sdp: { type: offer.type, sdp: offer.sdp } });
+        persistSdp('offer', offer.sdp);
       }
+      await localDescReady.current;
     } finally {
       makingOffer.current = false;
     }
-  }, [send]);
+  }, [persistSdp, send]);
 
   const attachPeer = useCallback(
     async (video: boolean) => {
+      if (pcRef.current && localRef.current) {
+        if (video && !localRef.current.getVideoTracks().length) {
+          try {
+            const extra = await getCallMedia(true);
+            const track = extra.getVideoTracks()[0];
+            if (track) {
+              pcRef.current.addTrack(track as unknown as MediaStreamTrack, extra as unknown as MediaStream);
+              extra.getAudioTracks().forEach((item) => item.stop());
+              localRef.current.addTrack?.(track);
+              setLocalStream(localRef.current);
+            }
+          } catch (caught) {
+            logError('api', caught, { action: 'attach_video' });
+          }
+        }
+        return pcRef.current;
+      }
       if (!isWebRtcAvailable()) {
         setMediaReady(false);
         setError('Use a development build for live voice and video on this device.');
@@ -204,7 +229,14 @@ export function useLiveCallSession(options: {
     connectedAt.current = null;
     pendingOffer.current = null;
     pendingIce.current = [];
+    acceptedRef.current = !incomingRef.current;
     let alive = true;
+    const startingMedia = attachPeer(videoRef.current).catch((caught) => {
+      if (!incomingRef.current) {
+        setError(caught instanceof Error ? caught.message : 'Could not start the call.');
+      }
+      return null;
+    });
 
     void fetchLiveCall(callId).then((row) => {
       if (!alive || !row) return;
@@ -230,11 +262,11 @@ export function useLiveCallSession(options: {
         }
         if (data.type === 'offer' && data.sdp?.sdp) {
           pendingOffer.current = data.sdp.sdp;
-          if (pcRef.current) void applyRemoteSdp(data.sdp);
+          if (pcRef.current && acceptedRef.current) void applyRemoteSdp(data.sdp);
         }
         if (data.type === 'answer' && data.sdp) void applyRemoteSdp(data.sdp);
         if (data.type === 'ice' && data.candidate) {
-          if (pcRef.current) {
+          if (pcRef.current && (acceptedRef.current || !incomingRef.current)) {
             void pcRef.current.addIceCandidate(data.candidate).catch(() => undefined);
           } else {
             pendingIce.current.push(data.candidate);
@@ -267,7 +299,7 @@ export function useLiveCallSession(options: {
           }
           if (next.offer_sdp) {
             pendingOffer.current = next.offer_sdp;
-            if (pcRef.current && incomingRef.current) {
+            if (pcRef.current && acceptedRef.current) {
               void applyRemoteSdp({ type: 'offer', sdp: next.offer_sdp });
             }
           }
@@ -278,12 +310,13 @@ export function useLiveCallSession(options: {
       )
       .subscribe((status, err) => {
         onRealtimeStatus('call')(status, err);
-        if (status !== 'SUBSCRIBED' || incomingRef.current) return;
+        if (status !== 'SUBSCRIBED') return;
         void (async () => {
           try {
-            const pc = await attachPeer(videoRef.current);
-            if (!pc) return;
+            const pc = await startingMedia;
+            if (!pc || incomingRef.current) return;
             setPhase('ringing');
+            await createOffer();
           } catch (caught) {
             setError(caught instanceof Error ? caught.message : 'Could not start the call.');
           }
@@ -310,13 +343,20 @@ export function useLiveCallSession(options: {
       const callId = callIdRef.current;
       if (!callId) return;
       setPhase('connecting');
+      acceptedRef.current = true;
       try {
+        const answered = answerLiveCall(callId);
         const pc = await attachPeer(asVideo);
         if (!pc) return;
-        await answerLiveCall(callId);
         send({ type: 'ready' });
         const offer = pendingOffer.current ?? (await fetchLiveCall(callId))?.offerSdp;
         if (offer) await applyRemoteSdp({ type: 'offer', sdp: offer });
+        const queued = pendingIce.current;
+        pendingIce.current = [];
+        queued.forEach((candidate) => {
+          void pc.addIceCandidate(candidate).catch(() => undefined);
+        });
+        await answered;
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : 'Could not join that call.');
         setPhase('ended');

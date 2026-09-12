@@ -114,6 +114,8 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const likeMutation = useLikeMutation();
   const bookmarkMutation = useBookmarkMutation();
+  const likeMutate = likeMutation.mutate;
+  const bookmarkMutate = bookmarkMutation.mutate;
   const { data: social = emptySocial() } = useQuery({
     queryKey: queryKeys.social(),
     queryFn: async () => queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial(),
@@ -208,7 +210,7 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
 
   const toggleLike = useCallback((id: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    likeMutation.mutate(id);
+    likeMutate(id);
     setReactions((current) => {
       const next = { ...current };
       if (current[id]) {
@@ -223,14 +225,13 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       });
       return next;
     });
-  }, [likeMutation, persistReactions, queryClient]);
+  }, [likeMutate, persistReactions, queryClient]);
 
   const setReaction = useCallback(
     (id: string, kind: ReactionKind | null) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      const currentlyLiked = Boolean(
-        (queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial()).liked[id],
-      );
+      const socialNow = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
+      const currentlyLiked = Boolean(socialNow.liked[id] || socialNow.reactions?.[id]);
 
       setReactions((current) => {
         const previous = current[id] ?? null;
@@ -260,13 +261,14 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       });
 
       // Keep server like in sync: any reaction counts as liked.
+      // likeMutation.onMutate toggles `liked` — only call when the server state must change.
       if (kind && !currentlyLiked) {
-        likeMutation.mutate(id);
+        likeMutate(id);
       } else if (!kind && currentlyLiked) {
-        likeMutation.mutate(id);
+        likeMutate(id);
       }
     },
-    [likeMutation, persistReactions, queryClient],
+    [likeMutate, persistReactions, queryClient],
   );
 
   const persistLocalSaved = useCallback((savedMap: Record<string, boolean>) => {
@@ -279,7 +281,7 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
   const toggleSave = useCallback(
     (id: string) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      bookmarkMutation.mutate(id, {
+      bookmarkMutate(id, {
         onSuccess: (data) => {
           const nextSaved = Boolean(data.saved);
           const latest = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
@@ -287,7 +289,7 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [bookmarkMutation, persistLocalSaved, queryClient],
+    [bookmarkMutate, persistLocalSaved, queryClient],
   );
 
   const togglePin = useCallback((id: string) => {
@@ -440,6 +442,7 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         color: profile.color,
         text: trimmed,
         time: 'Just now',
+        createdAt: new Date().toISOString(),
         likes: 0,
         attachment,
       };

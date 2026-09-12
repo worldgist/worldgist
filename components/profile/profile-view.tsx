@@ -41,7 +41,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -127,6 +127,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
   const [friendStatus, setFriendStatus] = useState<FriendshipStatus>('none');
   const [friendRequestId, setFriendRequestId] = useState<string | undefined>();
   const [friendBusy, setFriendBusy] = useState(false);
+  const friendInFlight = useRef(false);
 
   const verifyStatus = verificationOf(display);
   const canMessage = Boolean(!isSelf && liveUserId);
@@ -250,19 +251,20 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
 
   async function sendFriendRequest() {
     const id = liveUserId;
-    if (!id || friendBusy || blocked) {
+    if (!id || friendInFlight.current || blocked) {
       if (!id && !isSelf) {
         Alert.alert('Friends', 'That account was not found.');
       }
       return;
     }
-    setFriendBusy(true);
     const prev = friendStatus;
+    friendInFlight.current = true;
     try {
       if (!isSupabaseConfigured) {
         setFriendStatus('outgoing');
         return;
       }
+      // Optimistic label flip — never leave the button stuck on loading.
       setFriendStatus('outgoing');
       const result = await followUser(id);
       if (result.status === 'error') {
@@ -276,16 +278,17 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
       setFriendStatus(prev);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not send that friend request.'));
     } finally {
+      friendInFlight.current = false;
       setFriendBusy(false);
     }
   }
 
   async function cancelFriendRequest() {
     const id = liveUserId || display.id;
-    if (!id || friendBusy || blocked) return;
-    setFriendBusy(true);
+    if (!id || friendInFlight.current || blocked) return;
     const prev = friendStatus;
     const prevRequestId = friendRequestId;
+    friendInFlight.current = true;
     try {
       if (!isSupabaseConfigured) {
         setFriendStatus('none');
@@ -293,6 +296,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
         return;
       }
       setFriendStatus('none');
+      setFriendRequestId(undefined);
       const result = await cancelOutgoingFriendRequest(id);
       if (result.status === 'error') {
         setFriendStatus(prev);
@@ -301,29 +305,31 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
         return;
       }
       setFriendStatus(result.data?.status ?? 'none');
-      setFriendRequestId(undefined);
     } catch (error) {
       setFriendStatus(prev);
       setFriendRequestId(prevRequestId);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not cancel that friend request.'));
     } finally {
+      friendInFlight.current = false;
       setFriendBusy(false);
     }
   }
 
   async function confirmIncomingRequest() {
     const id = liveUserId || display.id;
-    if (!id || friendBusy || blocked) return;
-    setFriendBusy(true);
+    if (!id || friendInFlight.current || blocked) return;
     const prev = friendStatus;
     const prevRequestId = friendRequestId;
+    friendInFlight.current = true;
     try {
       if (!isSupabaseConfigured) {
         setFriendStatus('friends');
         setFriendRequestId(undefined);
         return;
       }
+      // Optimistic: flip to Friends immediately (no disabled/loading state).
       setFriendStatus('friends');
+      setFriendRequestId(undefined);
       const result = await confirmFriendRequestFromUser(id);
       if (result.status === 'error') {
         setFriendStatus(prev);
@@ -332,22 +338,22 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
         return;
       }
       setFriendStatus(result.data?.status ?? 'friends');
-      setFriendRequestId(undefined);
     } catch (error) {
       setFriendStatus(prev);
       setFriendRequestId(prevRequestId);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
     } finally {
+      friendInFlight.current = false;
       setFriendBusy(false);
     }
   }
 
   async function deleteIncomingRequest() {
     const id = liveUserId || display.id;
-    if (!id || friendBusy || blocked) return;
-    setFriendBusy(true);
+    if (!id || friendInFlight.current || blocked) return;
     const prev = friendStatus;
     const prevRequestId = friendRequestId;
+    friendInFlight.current = true;
     try {
       if (!isSupabaseConfigured) {
         setFriendStatus('none');
@@ -355,6 +361,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
         return;
       }
       setFriendStatus('none');
+      setFriendRequestId(undefined);
       const result = await deleteFriendRequestFromUser(id);
       if (result.status === 'error') {
         setFriendStatus(prev);
@@ -363,21 +370,21 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
         return;
       }
       setFriendStatus(result.data?.status ?? 'none');
-      setFriendRequestId(undefined);
     } catch (error) {
       setFriendStatus(prev);
       setFriendRequestId(prevRequestId);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not delete that friend request.'));
     } finally {
+      friendInFlight.current = false;
       setFriendBusy(false);
     }
   }
 
   async function unfriend() {
     const id = liveUserId || display.id;
-    if (!id || friendBusy || blocked) return;
-    setFriendBusy(true);
+    if (!id || friendInFlight.current || blocked) return;
     const prev = friendStatus;
+    friendInFlight.current = true;
     try {
       if (!isSupabaseConfigured) {
         setFriendStatus('none');
@@ -396,6 +403,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
       setFriendStatus(prev);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not unfriend.'));
     } finally {
+      friendInFlight.current = false;
       setFriendBusy(false);
     }
   }
@@ -599,13 +607,13 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                   label="Confirm"
                   icon="checkmark"
                   primary
-                  disabled={blocked || friendBusy}
+                  disabled={blocked}
                   onPress={() => void confirmIncomingRequest()}
                 />
                 <ProfileActionButton
                   label="Delete"
                   icon="close"
-                  disabled={blocked || friendBusy}
+                  disabled={blocked}
                   onPress={() => void deleteIncomingRequest()}
                 />
                 <ProfileIconButton
@@ -620,7 +628,7 @@ export function ProfileView({ account, isSelf, showBack }: ProfileViewProps) {
                   label={friendLabel}
                   icon={friendIcon}
                   primary={friendStatus === 'none'}
-                  disabled={blocked || friendBusy}
+                  disabled={blocked}
                   onPress={onPrimaryFriendPress}
                 />
                 <ProfileActionButton

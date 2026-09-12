@@ -163,6 +163,7 @@ export function commentFromPost(post: NewsPost, threadPostId?: string) {
     color: post.color,
     text: post.body,
     time: post.time,
+    createdAt: post.createdAt,
     likes: post.likes,
     avatarUri: post.avatarUri,
     verified: post.verified,

@@ -12,6 +12,9 @@ export type PostComment = {
   id: string;
   postId: string;
   parentId?: string;
+  /** Who this reply was aimed at (when nested under a reply, not the root). */
+  replyToName?: string;
+  replyToHandle?: string;
   authorId?: string;
   name: string;
   handle: string;
@@ -19,6 +22,7 @@ export type PostComment = {
   color: string;
   text: string;
   time: string;
+  createdAt?: string;
   likes: number;
   avatarUri?: string;
   verified?: boolean;

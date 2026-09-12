@@ -95,3 +95,23 @@ export function patchPostShareCount(queryClient: QueryClient, postId: string, de
   patchFeedPosts(queryClient, postId, apply);
   patchPostQuery(queryClient, postId, apply);
 }
+
+/** Sync lookup for post detail first paint (feed / post query cache). */
+export function findCachedPost(queryClient: QueryClient, postId: string): NewsPost | undefined {
+  if (!postId) return undefined;
+  const direct = queryClient.getQueryData<NewsPost>(['post', postId]);
+  if (direct?.id === postId) return direct;
+
+  const feeds = queryClient.getQueriesData<FeedInfinite>({ queryKey: ['feed'] });
+  for (const [, data] of feeds) {
+    if (!data?.pages?.length) continue;
+    for (const page of data.pages) {
+      for (const item of page.items) {
+        if (item.id === postId) return item;
+        if (item.repostOf?.id === postId) return item.repostOf;
+        if (item.quoteOf?.id === postId) return item.quoteOf;
+      }
+    }
+  }
+  return undefined;
+}

@@ -425,20 +425,28 @@ export async function fetchBrowsePage(kind: BrowseKind = 'latest', limit = 12) {
   if (kind === 'latest' || kind === 'for_you') {
     const newsKind = kind === 'for_you' ? 'for_you' : 'latest';
     const key = newsListKey(newsKind, 1);
-    const cached = await withCache(`${key}:v:${viewerId ?? 'anon'}:l:${limit}`, CACHE_TTL_SEC.news, async () => {
-      const { data, error } = await rpcTimed('browse_posts', { p_kind: kind, p_limit: limit }, FEED_RPC_MS);
-      const cards = asPostCards(data);
-      if (!error && cards.length) return packedBrowse(cards, viewerId);
-      return null;
-    });
-    if (cached) return cached;
+    try {
+      const cached = await withCache(`${key}:v:${viewerId ?? 'anon'}:l:${limit}`, CACHE_TTL_SEC.news, async () => {
+        const { data, error } = await rpcTimed('browse_posts', { p_kind: kind, p_limit: limit }, FEED_RPC_MS);
+        const cards = asPostCards(data);
+        if (!error && cards.length) return packedBrowse(cards, viewerId);
+        return null;
+      });
+      if (cached) return cached;
+    } catch {
+      // table / feed fallback below
+    }
   }
 
-  const { data, error } = await rpcTimed('browse_posts', { p_kind: kind, p_limit: limit }, FEED_RPC_MS);
-  const cards = asPostCards(data);
-  if (!error && cards.length) return packedBrowse(cards, viewerId);
-  if (error && !isBrokenRpc(error) && !isTimeoutError(error) && !isMissingRpc(error)) {
-    logError('api', error, { action: 'browse_posts' });
+  try {
+    const { data, error } = await rpcTimed('browse_posts', { p_kind: kind, p_limit: limit }, FEED_RPC_MS);
+    const cards = asPostCards(data);
+    if (!error && cards.length) return packedBrowse(cards, viewerId);
+    if (error && !isBrokenRpc(error) && !isTimeoutError(error) && !isMissingRpc(error)) {
+      logError('api', error, { action: 'browse_posts' });
+    }
+  } catch (error) {
+    if (!isTimeoutError(error)) logError('api', error, { action: 'browse_posts' });
   }
 
   try {

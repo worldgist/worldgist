@@ -11,7 +11,7 @@ import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,8 +43,8 @@ export default function FriendsSuggestionsScreen() {
   const [items, setItems] = useState<SuggestedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const friendInFlight = useRef(new Set<string>());
 
   const load = useCallback(async () => {
     try {
@@ -62,8 +62,7 @@ export default function FriendsSuggestionsScreen() {
         enriched.filter(
           (row) =>
             row.id !== user?.id &&
-            row.friendStatus !== 'friends' &&
-            row.friendStatus !== 'incoming' &&
+            (row.friendStatus ?? 'none') === 'none' &&
             !requestIds.has(row.supabaseId || row.id),
         ),
       );
@@ -89,6 +88,8 @@ export default function FriendsSuggestionsScreen() {
   const visible = useMemo(() => {
     return items.filter((item) => {
       if (dismissed.has(item.id)) return false;
+      const status = item.friendStatus ?? 'none';
+      if (status !== 'none') return false;
       if (!q) return true;
       const handle = (item.handle ?? '').replace(/^@/, '').toLowerCase();
       return `${item.name} ${handle}`.toLowerCase().includes(q) || handle === q.replace(/^@/, '');
@@ -97,58 +98,81 @@ export default function FriendsSuggestionsScreen() {
 
   async function addFriend(person: SuggestedUser) {
     const id = person.supabaseId || person.id;
-    if (!id || busyId) return;
+    if (!id || friendInFlight.current.has(id)) return;
     const status = person.friendStatus ?? 'none';
-    setBusyId(id);
+
+    friendInFlight.current.add(id);
     try {
       if (status === 'outgoing') {
-        if (isSupabaseConfigured) {
-          const result = await cancelOutgoingFriendRequest(id);
-          if (result.status === 'error') {
-            Alert.alert('Friends', result.error?.message || 'Could not cancel that friend request.');
-            return;
-          }
-        }
+        setDismissed((prev) => {
+          if (!prev.has(person.id)) return prev;
+          const next = new Set(prev);
+          next.delete(person.id);
+          return next;
+        });
         setItems((prev) =>
           prev.map((row) =>
-            row.id === person.id
-              ? { ...row, viewerFollowing: false, friendStatus: 'none' }
-              : row,
+            row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
           ),
         );
-        return;
-      }
-      if (isSupabaseConfigured) {
-        const result = await followUser(id);
+        if (!isSupabaseConfigured) return;
+        const result = await cancelOutgoingFriendRequest(id);
         if (result.status === 'error') {
-          Alert.alert('Friends', result.error?.message || 'Could not send that friend request.');
-          return;
+          setDismissed((prev) => new Set(prev).add(person.id));
+          Alert.alert('Friends', result.error?.message || 'Could not cancel that friend request.');
         }
-        const nextStatus = result.data?.status === 'friends' ? 'friends' : 'outgoing';
-        setItems((prev) =>
-          prev.map((row) =>
-            row.id === person.id
-              ? {
-                  ...row,
-                  viewerFollowing: nextStatus === 'friends',
-                  friendStatus: nextStatus,
-                }
-              : row,
-          ),
-        );
         return;
       }
+
+      // Facebook-style: remove the card immediately after Add friend.
+      setDismissed((prev) => new Set(prev).add(person.id));
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'outgoing' } : row,
+        ),
+      );
+      if (!isSupabaseConfigured) return;
+      const result = await followUser(id);
+      if (result.status === 'error') {
+        setDismissed((prev) => {
+          const next = new Set(prev);
+          next.delete(person.id);
+          return next;
+        });
+        setItems((prev) =>
+          prev.map((row) =>
+            row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
+          ),
+        );
+        Alert.alert('Friends', result.error?.message || 'Could not send that friend request.');
+        return;
+      }
+      const nextStatus = result.data?.status === 'friends' ? 'friends' : 'outgoing';
       setItems((prev) =>
         prev.map((row) =>
           row.id === person.id
-            ? { ...row, viewerFollowing: false, friendStatus: 'outgoing' }
+            ? {
+                ...row,
+                viewerFollowing: nextStatus === 'friends',
+                friendStatus: nextStatus,
+              }
             : row,
         ),
       );
     } catch (error) {
+      setDismissed((prev) => {
+        const next = new Set(prev);
+        next.delete(person.id);
+        return next;
+      });
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
+        ),
+      );
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not send that friend request.'));
     } finally {
-      setBusyId(null);
+      friendInFlight.current.delete(id);
     }
   }
 
@@ -214,7 +238,6 @@ export default function FriendsSuggestionsScreen() {
               key={person.id}
               person={person}
               friendStatus={person.friendStatus ?? 'none'}
-              busy={busyId === (person.supabaseId || person.id)}
               onOpen={() => openAccount(person.supabaseId || person.id, person)}
               onAdd={() => void addFriend(person)}
               onRemove={() => setDismissed((prev) => new Set(prev).add(person.id))}

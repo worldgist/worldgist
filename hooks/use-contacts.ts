@@ -5,15 +5,20 @@ export function useContacts(enabled = true) {
   const [items, setItems] = useState<SavedContact[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (options?: { bypass?: boolean }) => {
     if (!enabled) {
       setItems([]);
       return;
     }
     setLoading(true);
-    const next = await fetchContacts();
-    setItems(next);
-    setLoading(false);
+    try {
+      const next = await fetchContacts(200, options);
+      setItems(next);
+    } catch {
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
   }, [enabled]);
 
   useEffect(() => {

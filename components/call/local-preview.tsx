@@ -35,6 +35,8 @@ export function LocalPreview({ cameraOn, muted, facing, style, compact }: LocalP
           mute={muted}
           mirror={facing === 'front'}
           mode="video"
+          autofocus="off"
+          videoQuality="1080p"
         />
       ) : (
         <View style={styles.fallback}>
@@ -61,8 +63,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.35)',
   },
   compact: {
-    width: 112,
-    height: 152,
+    width: 156,
+    height: 208,
     borderRadius: 16,
   },
   fallback: {

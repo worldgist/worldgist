@@ -39,6 +39,19 @@ export function handleFromProfile(id?: string | null, username?: string | null, 
   return '';
 }
 
+const GENERATED_ACCOUNT = /^user[0-9a-f]{8}$/i;
+
+/** Worldgist account name (username), not the display / full name. */
+export function accountName(handle?: string | null, displayName?: string | null) {
+  const username = (handle ?? '').trim().replace(/^@+/, '');
+  const name = (displayName ?? '').trim();
+  if (username && !GENERATED_ACCOUNT.test(username) && username.toLowerCase() !== 'someone') {
+    return username;
+  }
+  if (name && name.toLowerCase() !== 'someone') return name;
+  return username || name || 'Someone';
+}
+
 export function joinedFromDate(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';

@@ -49,7 +49,11 @@ type ReplyTarget = {
   rootId: string;
   name: string;
   handle: string;
+  /** True when replying under an existing reply (not the top-level comment). */
+  nested: boolean;
 };
+
+export type PostThreadSort = 'relevant' | 'newest' | 'all';
 
 export type PostThreadComposerHandle = {
   focus: () => void;
@@ -68,6 +72,102 @@ function usePostThreadContext() {
 function mediaDuration(raw?: number | null) {
   if (!raw) return undefined;
   return Math.max(1, Math.round(raw > 180 ? raw / 1000 : raw));
+}
+
+function commentTimeValue(comment: PostComment) {
+  if (comment.createdAt) {
+    const ms = Date.parse(comment.createdAt);
+    if (Number.isFinite(ms)) return ms;
+  }
+  // Stable fallback for seed/local rows without timestamps.
+  return comment.id;
+}
+
+function sortComments(items: PostComment[], mode: PostThreadSort, forReplies = false) {
+  const copy = [...items];
+  copy.sort((a, b) => {
+    if (forReplies || mode === 'all') {
+      // Thread replies / "All comments": oldest → newest (Facebook).
+      const ta = commentTimeValue(a);
+      const tb = commentTimeValue(b);
+      if (ta < tb) return -1;
+      if (ta > tb) return 1;
+      return a.id.localeCompare(b.id);
+    }
+    if (mode === 'newest') {
+      const ta = commentTimeValue(a);
+      const tb = commentTimeValue(b);
+      if (ta > tb) return -1;
+      if (ta < tb) return 1;
+      return b.id.localeCompare(a.id);
+    }
+    // Most relevant: likes, then newest.
+    if (b.likes !== a.likes) return b.likes - a.likes;
+    const ta = commentTimeValue(a);
+    const tb = commentTimeValue(b);
+    if (ta > tb) return -1;
+    if (ta < tb) return 1;
+    return b.id.localeCompare(a.id);
+  });
+  return copy;
+}
+
+/** Flatten reply-to-reply under the top-level comment (Facebook-style). */
+function arrangeCommentThread(comments: PostComment[], postId: string, sort: PostThreadSort) {
+  const byId = new Map(comments.map((item) => [item.id, item]));
+
+  function findRootId(comment: PostComment): string | null {
+    let current: PostComment | undefined = comment;
+    const seen = new Set<string>();
+    while (current?.parentId) {
+      if (seen.has(current.id)) return null;
+      seen.add(current.id);
+      if (current.parentId === postId) return null;
+      const parent = byId.get(current.parentId);
+      if (!parent) {
+        // Parent not in this payload — avoid hiding the reply under a missing id.
+        return null;
+      }
+      if (!parent.parentId || parent.parentId === postId) return parent.id;
+      current = parent;
+    }
+    return null;
+  }
+
+  const roots: PostComment[] = [];
+  const repliesByParent: Record<string, PostComment[]> = {};
+
+  for (const comment of comments) {
+    const rootId = findRootId(comment);
+    if (!rootId) {
+      roots.push(comment.parentId ? { ...comment, parentId: undefined } : comment);
+      continue;
+    }
+
+    const directParent = comment.parentId ? byId.get(comment.parentId) : undefined;
+    const replyToOther =
+      directParent && directParent.id !== rootId
+        ? { replyToName: directParent.name, replyToHandle: directParent.handle }
+        : {};
+
+    const nested: PostComment = {
+      ...comment,
+      parentId: rootId,
+      ...replyToOther,
+    };
+    repliesByParent[rootId] = [...(repliesByParent[rootId] ?? []), nested];
+  }
+
+  // Drop accidental root duplicates that also appear as nested.
+  const nestedIds = new Set(Object.values(repliesByParent).flatMap((rows) => rows.map((row) => row.id)));
+  const uniqueRoots = roots.filter((row) => !nestedIds.has(row.id));
+
+  const sortedRoots = sortComments(uniqueRoots, sort);
+  const sortedReplies: Record<string, PostComment[]> = {};
+  for (const root of sortedRoots) {
+    sortedReplies[root.id] = sortComments(repliesByParent[root.id] ?? [], 'all', true);
+  }
+  return { roots: sortedRoots, repliesByParent: sortedReplies };
 }
 
 function attachmentFromAsset(
@@ -89,7 +189,12 @@ function usePostThreadState(
   postId: string | undefined,
   active: boolean,
   onBeforeProfileNavigate?: () => void,
-  focus?: { commentId?: string; replyId?: string; onCommentLayout?: (commentId: string, y: number) => void },
+  focus?: {
+    commentId?: string;
+    replyId?: string;
+    onCommentLayout?: (commentId: string, y: number) => void;
+  },
+  sort: PostThreadSort = 'relevant',
 ) {
   const {
     commentsFor,
@@ -105,7 +210,7 @@ function usePostThreadState(
   const draft = mention.text;
   const setDraft = mention.setText;
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<CommentAttachment | null>(null);
   const [viewer, setViewer] = useState<CommentAttachment | null>(null);
   const [remote, setRemote] = useState<PostComment[]>([]);
@@ -118,15 +223,11 @@ function usePostThreadState(
     const seen = new Set(local.map((item) => item.id));
     return [...local, ...remote.filter((item) => !seen.has(item.id))];
   }, [local, remote]);
-  const roots = useMemo(() => comments.filter((item) => !item.parentId), [comments]);
-  const repliesByParent = useMemo(() => {
-    const map: Record<string, PostComment[]> = {};
-    for (const item of comments) {
-      if (!item.parentId) continue;
-      map[item.parentId] = [...(map[item.parentId] ?? []), item];
-    }
-    return map;
-  }, [comments]);
+
+  const { roots, repliesByParent } = useMemo(
+    () => (postId ? arrangeCommentThread(comments, postId, sort) : { roots: [], repliesByParent: {} }),
+    [comments, postId, sort],
+  );
 
   useEffect(() => {
     if (!active || !postId) {
@@ -145,18 +246,32 @@ function usePostThreadState(
       const rootIdSet = new Set(tree.rootIds);
       const mapped = tree.items.map((post) => {
         const base = commentFromPost(post, postId);
-        // Nested replies point at a root comment, not the original post.
-        if (post.replyToId && rootIdSet.has(post.replyToId)) {
+        if (!post.replyToId || post.replyToId === postId) {
+          return { ...base, parentId: undefined, postId };
+        }
+        // Prefer attaching under the known root when the server says so.
+        if (rootIdSet.has(post.replyToId)) {
           return { ...base, parentId: post.replyToId, postId };
         }
-        return { ...base, postId };
+        // Reply-to-reply: keep the direct parent so we can flatten under the root.
+        return { ...base, parentId: post.replyToId, postId };
       });
+      // Prefer server root order when present.
+      if (tree.rootIds.length) {
+        const order = new Map(tree.rootIds.map((id, index) => [id, index]));
+        mapped.sort((a, b) => {
+          const ai = order.has(a.id) ? order.get(a.id)! : Number.MAX_SAFE_INTEGER;
+          const bi = order.has(b.id) ? order.get(b.id)! : Number.MAX_SAFE_INTEGER;
+          if (ai !== bi) return ai - bi;
+          return 0;
+        });
+      }
       setRemote(mapped);
     })();
     return () => {
       alive = false;
     };
-  }, [active, postId]);
+  }, [active, postId, setDraft]);
 
   useEffect(() => {
     const focusId = focus?.commentId;
@@ -184,7 +299,12 @@ function usePostThreadState(
 
   function startReply(comment: PostComment) {
     const rootId = comment.parentId ?? comment.id;
-    setReplyTo({ rootId, name: comment.name, handle: comment.handle });
+    setReplyTo({
+      rootId,
+      name: comment.name,
+      handle: comment.handle,
+      nested: Boolean(comment.parentId),
+    });
     setExpanded((current) => new Set(current).add(rootId));
   }
 
@@ -194,20 +314,32 @@ function usePostThreadState(
     const text = draft;
     const attachment = pending ?? undefined;
     const parentId = replyTo?.rootId;
+    const target = replyTo;
     const comment = addComment(postId, text, parentId, attachment);
     setDraft('');
     setPending(null);
-    if (replyTo) {
-      setExpanded((current) => new Set(current).add(replyTo.rootId));
+    if (target) {
+      setExpanded((current) => new Set(current).add(target.rootId));
     }
     setReplyTo(null);
     if (!comment) return;
+    const optimistic =
+      target?.nested
+        ? {
+            ...comment,
+            replyToName: target.name,
+            replyToHandle: target.handle,
+          }
+        : comment;
+    if (optimistic !== comment) {
+      replaceComment(comment.id, optimistic);
+    }
     replyMutation.mutate({
       postId,
       text,
       parentId,
       attachment,
-      comment,
+      comment: optimistic,
       userId: user?.id,
     });
   }
@@ -320,6 +452,7 @@ function usePostThreadState(
 type PostThreadRootProps = {
   postId: string;
   active?: boolean;
+  sort?: PostThreadSort;
   onBeforeProfileNavigate?: () => void;
   focusCommentId?: string;
   highlightReplyId?: string;
@@ -330,6 +463,7 @@ type PostThreadRootProps = {
 export function PostThreadRoot({
   postId,
   active = true,
+  sort = 'relevant',
   onBeforeProfileNavigate,
   focusCommentId,
   highlightReplyId,
@@ -340,7 +474,7 @@ export function PostThreadRoot({
     commentId: focusCommentId,
     replyId: highlightReplyId,
     onCommentLayout,
-  });
+  }, sort);
   return <PostThreadContext.Provider value={thread}>{children}</PostThreadContext.Provider>;
 }
 
@@ -366,10 +500,12 @@ export function PostThreadList({ facebookStyle = false }: { facebookStyle?: bool
           replies.some((reply) => reply.id === thread.focusCommentId || reply.id === thread.highlightId);
         const showReplies =
           forceExpand || thread.expanded.has(comment.id) || replies.length <= 1;
-        const hiddenCount = Math.max(0, replies.length - 1);
+        const visibleReplies = showReplies ? replies : replies.slice(0, 1);
+        const hiddenCount = Math.max(0, replies.length - visibleReplies.length);
         return (
           <View
             key={comment.id}
+            style={styles.threadGroup}
             onLayout={(event) => {
               thread.onCommentLayout?.(comment.id, event.nativeEvent.layout.y);
             }}>
@@ -383,51 +519,40 @@ export function PostThreadList({ facebookStyle = false }: { facebookStyle?: bool
               onProfile={() => thread.openCommentProfile(comment)}
               onOpenAttachment={thread.openAttachment}
             />
-            {showReplies
-              ? replies.map((reply) => (
-                  <View
-                    key={reply.id}
-                    onLayout={(event) => {
-                      // Nested y is relative to this thread group — approximate with parent y.
-                      thread.onCommentLayout?.(
-                        reply.id,
-                        event.nativeEvent.layout.y,
-                      );
-                    }}>
-                    <CommentRow
-                      comment={reply}
-                      nested
-                      liked={thread.isCommentLiked(reply.id)}
-                      highlighted={thread.highlightId === reply.id}
-                      onLike={() => thread.toggleCommentLike(reply.id)}
-                      onReply={() => thread.startReply(reply)}
-                      onProfile={() => thread.openCommentProfile(reply)}
-                      onOpenAttachment={thread.openAttachment}
-                    />
-                  </View>
-                ))
-              : replies.slice(0, 1).map((reply) => (
-                  <CommentRow
-                    key={reply.id}
-                    comment={reply}
-                    nested
-                    liked={thread.isCommentLiked(reply.id)}
-                    highlighted={thread.highlightId === reply.id}
-                    onLike={() => thread.toggleCommentLike(reply.id)}
-                    onReply={() => thread.startReply(reply)}
-                    onProfile={() => thread.openCommentProfile(reply)}
-                    onOpenAttachment={thread.openAttachment}
-                  />
-                ))}
-            {replies.length > 1 && !showReplies ? (
-              <Pressable
-                onPress={() => thread.setExpanded((current) => new Set(current).add(comment.id))}
-                style={[styles.moreReplies, facebookStyle && styles.moreRepliesFb]}>
-                <View style={styles.moreLine} />
-                <Text style={styles.moreText}>
-                  View {hiddenCount} more {hiddenCount === 1 ? 'reply' : 'replies'}
-                </Text>
-              </Pressable>
+            {visibleReplies.length ? (
+              <View style={[styles.repliesCol, facebookStyle && styles.repliesColFb]}>
+                <View style={styles.repliesRail} />
+                <View style={styles.repliesList}>
+                  {visibleReplies.map((reply) => (
+                    <View
+                      key={reply.id}
+                      onLayout={(event) => {
+                        thread.onCommentLayout?.(reply.id, event.nativeEvent.layout.y);
+                      }}>
+                      <CommentRow
+                        comment={reply}
+                        nested
+                        liked={thread.isCommentLiked(reply.id)}
+                        highlighted={thread.highlightId === reply.id}
+                        onLike={() => thread.toggleCommentLike(reply.id)}
+                        onReply={() => thread.startReply(reply)}
+                        onProfile={() => thread.openCommentProfile(reply)}
+                        onOpenAttachment={thread.openAttachment}
+                      />
+                    </View>
+                  ))}
+                  {hiddenCount > 0 ? (
+                    <Pressable
+                      onPress={() => thread.setExpanded((current) => new Set(current).add(comment.id))}
+                      style={styles.moreReplies}>
+                      <View style={styles.moreLine} />
+                      <Text style={styles.moreText}>
+                        View {hiddenCount} more {hiddenCount === 1 ? 'reply' : 'replies'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
             ) : null}
           </View>
         );
@@ -754,17 +879,36 @@ const styles = StyleSheet.create({
     color: AuthColors.lightMuted,
     fontSize: 14,
   },
-  moreReplies: {
-    marginLeft: 46,
+  threadGroup: {
     marginBottom: 4,
+  },
+  repliesCol: {
+    flexDirection: 'row',
+    marginTop: 2,
+    marginLeft: 18,
+    paddingLeft: 10,
+  },
+  repliesColFb: {
+    marginLeft: 16,
+  },
+  repliesRail: {
+    width: 2,
+    borderRadius: 1,
+    backgroundColor: AuthColors.lightBorder,
+    marginRight: 10,
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  repliesList: {
+    flex: 1,
+    minWidth: 0,
+  },
+  moreReplies: {
+    marginTop: 2,
+    marginBottom: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  moreRepliesFb: {
-    marginLeft: 44,
-    marginTop: 2,
-    marginBottom: 8,
   },
   moreLine: {
     width: 22,

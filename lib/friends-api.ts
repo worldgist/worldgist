@@ -1,7 +1,7 @@
 import { AuthColors } from '@/constants/auth';
 import { bootstrapFriendChat } from '@/lib/friend-chat-bootstrap';
 import { isLivePostId } from '@/lib/post-id';
-import { initialsFromName } from '@/lib/profile-format';
+import { accountName, initialsFromName } from '@/lib/profile-format';
 import { logError } from '@/lib/log';
 import type { SuggestedUser } from '@/lib/profile-api';
 import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -292,10 +292,10 @@ function mapRequestRow(row: Record<string, unknown>): FriendRequestPerson | null
   const requestId = asId(row.request_id) ?? asId(row.requestId) ?? '';
   const userId = asId(row.user_id) ?? asId(row.userId) ?? '';
   if (!requestId || !userId) return null;
-  const name =
-    (typeof row.name === 'string' && row.name.trim()) ||
-    (typeof row.handle === 'string' && row.handle.replace(/^@/, '')) ||
-    'Someone';
+  const name = accountName(
+    typeof row.handle === 'string' ? row.handle : '',
+    typeof row.name === 'string' ? row.name : '',
+  );
   const handle =
     typeof row.handle === 'string' && row.handle
       ? row.handle.startsWith('@')

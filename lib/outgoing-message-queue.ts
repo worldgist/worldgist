@@ -10,8 +10,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, type AppStateStatus } from 'react-native';
 
 const STORAGE_KEY = 'wg:outgoing-message-queue:v1';
-const FLUSH_INTERVAL_MS = 8_000;
+/** Safety net only — primary sends should flush immediately on enqueue. */
+const FLUSH_INTERVAL_MS = 2_000;
 const MAX_BACKOFF_MS = 30_000;
+/** Cap concurrent uploads/sends so one stuck media does not block the whole queue forever. */
+const MAX_PARALLEL_SENDS = 3;
 
 export type OutgoingQueueItem = {
   clientMessageId: string;
@@ -57,10 +60,13 @@ let memory: OutgoingQueueItem[] = [];
 let loaded = false;
 let loadPromise: Promise<void> | null = null;
 let flushing = false;
+/** Set when flush is requested while another flush is running — re-run immediately after. */
+let flushAgain = false;
 let workerStarted = false;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 const inFlight = new Set<string>();
 const listeners = new Set<Listener>();
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function emit(event: OutgoingQueueEvent) {
   listeners.forEach((listener) => {
@@ -114,6 +120,15 @@ async function persist() {
   } catch (error) {
     logError('api', error, { action: 'outgoing_queue_persist' });
   }
+}
+
+/** Debounced disk write so enqueue does not wait on AsyncStorage before the network send. */
+function schedulePersist() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void persist();
+  }, 120);
 }
 
 export async function ensureOutgoingQueueLoaded() {
@@ -175,10 +190,18 @@ export function peekOutgoingForConversation(conversationId: string): ChatMessage
     }));
 }
 
-async function writeQueue(next: OutgoingQueueItem[]) {
+function writeQueue(next: OutgoingQueueItem[], options?: { durable?: boolean }) {
   memory = next;
   emit({ type: 'changed', items: memory.slice() });
-  await persist();
+  if (options?.durable) {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    return persist();
+  }
+  schedulePersist();
+  return Promise.resolve();
 }
 
 export async function enqueueOutgoingMessage(input: {
@@ -213,7 +236,8 @@ export async function enqueueOutgoingMessage(input: {
     updatedAt: new Date().toISOString(),
   };
   const without = memory.filter((row) => row.clientMessageId !== clientMessageId);
-  await writeQueue([...without, item]);
+  void writeQueue([...without, item]);
+  // Kick the network immediately — do not wait for disk.
   void flushOutgoingQueue({ preferId: clientMessageId });
   return item;
 }
@@ -221,7 +245,10 @@ export async function enqueueOutgoingMessage(input: {
 export async function cancelOutgoingMessage(clientMessageId: string) {
   await ensureOutgoingQueueLoaded();
   if (!memory.some((item) => item.clientMessageId === clientMessageId)) return;
-  await writeQueue(memory.filter((item) => item.clientMessageId !== clientMessageId));
+  await writeQueue(
+    memory.filter((item) => item.clientMessageId !== clientMessageId),
+    { durable: true },
+  );
 }
 
 async function sendOne(item: OutgoingQueueItem): Promise<'sent' | 'retry' | 'failed'> {
@@ -285,7 +312,10 @@ async function sendOne(item: OutgoingQueueItem): Promise<'sent' | 'retry' | 'fai
       read: false,
     };
 
-    await writeQueue(memory.filter((row) => row.clientMessageId !== item.clientMessageId));
+    await writeQueue(
+      memory.filter((row) => row.clientMessageId !== item.clientMessageId),
+      { durable: true },
+    );
     emit({
       type: 'sent',
       conversationId: item.conversationId,
@@ -305,11 +335,15 @@ async function sendOne(item: OutgoingQueueItem): Promise<'sent' | 'retry' | 'fai
       };
       await writeQueue(
         memory.map((row) => (row.clientMessageId === item.clientMessageId ? next : row)),
+        { durable: true },
       );
       return 'retry';
     }
     logError('api', error, { action: 'outgoing_queue_send' });
-    await writeQueue(memory.filter((row) => row.clientMessageId !== item.clientMessageId));
+    await writeQueue(
+      memory.filter((row) => row.clientMessageId !== item.clientMessageId),
+      { durable: true },
+    );
     emit({
       type: 'failed',
       conversationId: item.conversationId,
@@ -321,35 +355,71 @@ async function sendOne(item: OutgoingQueueItem): Promise<'sent' | 'retry' | 'fai
   }
 }
 
+function collectDueItems(options?: { preferId?: string; conversationId?: string }) {
+  const now = Date.now();
+  return memory
+    .filter((item) => {
+      if (options?.conversationId && item.conversationId !== options.conversationId) return false;
+      if (inFlight.has(item.clientMessageId)) return false;
+      if (options?.preferId && item.clientMessageId === options.preferId) return true;
+      return item.nextAttemptAt <= now;
+    })
+    .sort((a, b) => {
+      if (options?.preferId) {
+        if (a.clientMessageId === options.preferId) return -1;
+        if (b.clientMessageId === options.preferId) return 1;
+      }
+      return (a.message.createdAt || '').localeCompare(b.message.createdAt || '');
+    });
+}
+
 export async function flushOutgoingQueue(options?: { preferId?: string; conversationId?: string }) {
   await ensureOutgoingQueueLoaded();
-  if (flushing || !isSupabaseConfigured) return;
+  if (!isSupabaseConfigured) return;
+  if (flushing) {
+    // Do not drop this send — run another pass as soon as the current one finishes.
+    flushAgain = true;
+    return;
+  }
   flushing = true;
   try {
-    const now = Date.now();
-    const due = memory
-      .filter((item) => {
-        if (options?.conversationId && item.conversationId !== options.conversationId) return false;
-        if (inFlight.has(item.clientMessageId)) return false;
-        if (options?.preferId && item.clientMessageId === options.preferId) return true;
-        return item.nextAttemptAt <= now;
-      })
-      .sort((a, b) => {
-        if (options?.preferId) {
-          if (a.clientMessageId === options.preferId) return -1;
-          if (b.clientMessageId === options.preferId) return 1;
-        }
-        return (a.message.createdAt || '').localeCompare(b.message.createdAt || '');
-      });
+    do {
+      flushAgain = false;
+      const due = collectDueItems(options);
+      if (!due.length) continue;
 
-    for (const item of due) {
-      inFlight.add(item.clientMessageId);
-      try {
-        await sendOne(item);
-      } finally {
-        inFlight.delete(item.clientMessageId);
+      // Prefer the just-enqueued message first, then drain the rest with limited parallelism.
+      const preferred = options?.preferId
+        ? due.find((item) => item.clientMessageId === options.preferId)
+        : undefined;
+      const rest = preferred ? due.filter((item) => item !== preferred) : due;
+
+      if (preferred) {
+        inFlight.add(preferred.clientMessageId);
+        try {
+          await sendOne(preferred);
+        } finally {
+          inFlight.delete(preferred.clientMessageId);
+        }
       }
-    }
+
+      for (let i = 0; i < rest.length; i += MAX_PARALLEL_SENDS) {
+        const batch = rest.slice(i, i + MAX_PARALLEL_SENDS);
+        await Promise.all(
+          batch.map(async (item) => {
+            if (inFlight.has(item.clientMessageId)) return;
+            inFlight.add(item.clientMessageId);
+            try {
+              await sendOne(item);
+            } finally {
+              inFlight.delete(item.clientMessageId);
+            }
+          }),
+        );
+      }
+      // Clear prefer after first pass so re-runs drain the whole due set.
+      options = { conversationId: options?.conversationId };
+    } while (flushAgain || collectDueItems(options).length > 0);
   } finally {
     flushing = false;
   }

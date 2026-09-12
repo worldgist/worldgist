@@ -20,14 +20,53 @@ export type SavedContact = {
   updated_at?: string;
 };
 
-export async function fetchContacts(limit = 200): Promise<SavedContact[]> {
+const CONTACTS_TTL_MS = 30_000;
+const CONTACTS_COOLDOWN_MS = 20_000;
+let contactsInflight: Promise<SavedContact[]> | null = null;
+let contactsCache: { at: number; rows: SavedContact[] } | null = null;
+let contactsGeneration = 0;
+let contactsCooldownUntil = 0;
+
+export function invalidateContactsCache() {
+  contactsCache = null;
+  contactsGeneration += 1;
+}
+
+export async function fetchContacts(limit = 200, options?: { bypass?: boolean }): Promise<SavedContact[]> {
   if (!isSupabaseConfigured) return [];
-  const { data, error } = await rpcTimed('list_contacts', { p_limit: limit });
-  if (error) {
-    logError('database', error, { action: 'list_contacts' });
-    return [];
+  if (!options?.bypass && contactsCache && Date.now() - contactsCache.at < CONTACTS_TTL_MS) {
+    return contactsCache.rows;
   }
-  return Array.isArray(data) ? (data as SavedContact[]) : [];
+  if (contactsInflight) return contactsInflight;
+  if (!options?.bypass && Date.now() < contactsCooldownUntil) {
+    return contactsCache?.rows ?? [];
+  }
+
+  const generation = contactsGeneration;
+  const request = (async () => {
+    try {
+      const { data, error } = await rpcTimed('list_contacts', { p_limit: limit });
+      if (error) {
+        contactsCooldownUntil = Date.now() + CONTACTS_COOLDOWN_MS;
+        logError('database', error, { action: 'list_contacts' });
+        return contactsCache?.rows ?? [];
+      }
+      const rows = Array.isArray(data) ? (data as SavedContact[]) : [];
+      if (generation === contactsGeneration) {
+        contactsCache = { at: Date.now(), rows };
+        contactsCooldownUntil = 0;
+      }
+      return rows;
+    } catch (error) {
+      contactsCooldownUntil = Date.now() + CONTACTS_COOLDOWN_MS;
+      logError('database', error, { action: 'list_contacts' });
+      return contactsCache?.rows ?? [];
+    } finally {
+      if (contactsInflight === request) contactsInflight = null;
+    }
+  })();
+  contactsInflight = request;
+  return request;
 }
 
 export async function ensureContact(input: {
@@ -58,6 +97,7 @@ export async function addContact(input: {
     p_source: input.source ?? 'manual',
   });
   if (error) throw error;
+  invalidateContactsCache();
   return data;
 }
 
@@ -67,6 +107,7 @@ export async function removeContact(contactUserId: string) {
     p_contact_user_id: contactUserId,
   });
   if (error) throw error;
+  invalidateContactsCache();
 }
 
 export async function isMyContact(userId: string) {

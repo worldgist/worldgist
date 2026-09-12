@@ -16,9 +16,9 @@ import { findPeopleHint, matchedByLabel } from '@/lib/find-people';
 import { initialsFromName } from '@/lib/profile-format';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -70,7 +70,7 @@ export function ContactsView() {
   const { displayName } = useContactEdit();
   const { isUserBlocked, restoreConversation } = useChatModeration();
   const { isOnline } = useRealtime();
-  const { items: liveChats, reload: reloadChats } = useConversations(Boolean(user));
+  const { items: liveChats } = useConversations(Boolean(user));
   const { items: savedContacts, reload: reloadContacts } = useContacts(Boolean(user));
   const [query, setQuery] = useState('');
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -79,17 +79,6 @@ export function ContactsView() {
 
   const q = query.trim().toLowerCase();
   const { hits: findHits, loading: searchLoading, kind: findKind } = useFindPeople(query, 24);
-
-  const reload = useCallback(() => {
-    void reloadChats();
-    void reloadContacts();
-  }, [reloadChats, reloadContacts]);
-
-  useFocusEffect(
-    useCallback(() => {
-      reload();
-    }, [reload]),
-  );
 
   const contacts = useMemo(() => {
     if (!isSupabaseConfigured) {

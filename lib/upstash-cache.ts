@@ -13,7 +13,7 @@ export const CACHE_TTL_SEC = {
   news: 90,
   engagement: 30,
   counts: 300,
-  notificationsUnread: 15,
+  notificationsUnread: 60,
 } as const;
 
 const DEV = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';

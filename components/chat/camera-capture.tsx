@@ -23,6 +23,17 @@ type CameraCaptureProps = {
   confirmLabel?: string;
 };
 
+function pickPictureSize(sizes?: string[]) {
+  if (!sizes?.length) return undefined;
+  const ranked = sizes
+    .map((size) => {
+      const [a, b] = size.split('x').map((part) => Number(part) || 0);
+      return { size, pixels: a * b, short: Math.min(a, b) };
+    })
+    .sort((a, b) => b.pixels - a.pixels);
+  return ranked.find((item) => item.short >= 1080 && item.pixels <= 8_300_000)?.size ?? ranked[0]?.size;
+}
+
 export function CameraCapture({ visible, onClose, onCapture, confirmLabel = 'Send photo' }: CameraCaptureProps) {
   const cameraRef = useRef<CameraView>(null);
   const insets = useSafeAreaInsets();
@@ -30,16 +41,29 @@ export function CameraCapture({ visible, onClose, onCapture, confirmLabel = 'Sen
   const [facing, setFacing] = useState<CameraType>('back');
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [pictureSize, setPictureSize] = useState<string | undefined>();
   const topPad =
     Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 0) + 22;
 
   useEffect(() => {
     if (!visible) {
       setPreview(null);
+      setReady(false);
       return;
     }
     void requestPermission();
   }, [requestPermission, visible]);
+
+  async function onCameraReady() {
+    setReady(true);
+    try {
+      const sizes = await cameraRef.current?.getAvailablePictureSizesAsync();
+      setPictureSize(pickPictureSize(sizes));
+    } catch {
+      setPictureSize(undefined);
+    }
+  }
 
   async function ensurePermission() {
     if (permission?.granted) return true;
@@ -51,9 +75,10 @@ export function CameraCapture({ visible, onClose, onCapture, confirmLabel = 'Sen
     if (busy) return;
     const ok = await ensurePermission();
     if (!ok) return;
+    if (!ready) return;
     setBusy(true);
     try {
-      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.8, skipProcessing: true });
+      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.92 });
       if (photo?.uri) setPreview(photo.uri);
     } finally {
       setBusy(false);
@@ -90,7 +115,17 @@ export function CameraCapture({ visible, onClose, onCapture, confirmLabel = 'Sen
         ) : (
           <>
             {permission?.granted ? (
-              <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} mode="picture" />
+              <CameraView
+                key={facing}
+                ref={cameraRef}
+                style={StyleSheet.absoluteFill}
+                facing={facing}
+                mode="picture"
+                autofocus="off"
+                animateShutter={false}
+                pictureSize={pictureSize}
+                onCameraReady={() => void onCameraReady()}
+              />
             ) : (
               <View style={styles.denied}>
                 <Ionicons name="camera-outline" size={42} color={AuthColors.primaryMuted} />
@@ -112,7 +147,10 @@ export function CameraCapture({ visible, onClose, onCapture, confirmLabel = 'Sen
                 </Pressable>
                 <Pressable
                   style={styles.circle}
-                  onPress={() => setFacing((value) => (value === 'back' ? 'front' : 'back'))}>
+                  onPress={() => {
+                    setReady(false);
+                    setFacing((value) => (value === 'back' ? 'front' : 'back'));
+                  }}>
                   <Ionicons name="camera-reverse" size={20} color={AuthColors.white} />
                 </Pressable>
               </View>

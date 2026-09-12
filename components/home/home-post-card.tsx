@@ -61,6 +61,11 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
       onCommentPress();
       return;
     }
+    // Feed: open the post thread instead of a detached sheet.
+    if (onPress && !detail) {
+      onPress();
+      return;
+    }
     openComments(original.id, title);
   }
 
@@ -89,11 +94,18 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
     ]);
   }
 
-  const BodyWrap = onPress && !detail ? Pressable : View;
-  const bodyWrapProps = onPress && !detail ? { onPress } : {};
+  const openable = Boolean(onPress) && !detail;
+  const CardWrap = openable ? Pressable : View;
+  const cardWrapProps = openable
+    ? {
+        onPress,
+        accessibilityRole: 'button' as const,
+        accessibilityLabel: 'Open post',
+      }
+    : {};
 
   return (
-    <View style={[styles.card, detail && styles.cardDetail]}>
+    <CardWrap style={[styles.card, detail && styles.cardDetail]} {...cardWrapProps}>
       <View style={styles.head}>
         <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} style={styles.identity}>
           <Avatar
@@ -119,29 +131,33 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
         </Pressable>
       </View>
 
-      <BodyWrap {...bodyWrapProps}>
-        {text ? (
-          <MentionText text={text} mentions={original.mentions} style={styles.body} />
-        ) : null}
-        {original.kind === 'quote' && original.quoteOf ? (
-          <View style={styles.embed}>
-            <QuoteEmbed post={original.quoteOf} />
-          </View>
-        ) : null}
-        {original.poll ? (
-          <View style={styles.embed}>
-            <PollBlock poll={original.poll} onVote={(index) => votePoll(original.id, index)} />
-          </View>
-        ) : null}
-        {original.event ? (
-          <View style={styles.embed}>
-            <EventBlock event={original.event} />
-          </View>
-        ) : null}
-      </BodyWrap>
+      {text ? (
+        <MentionText text={text} mentions={original.mentions} style={styles.body} />
+      ) : null}
+      {original.kind === 'quote' && original.quoteOf ? (
+        <View style={styles.embed}>
+          <QuoteEmbed post={original.quoteOf} />
+        </View>
+      ) : null}
+      {original.poll ? (
+        <View style={styles.embed}>
+          <PollBlock poll={original.poll} onVote={(index) => votePoll(original.id, index)} />
+        </View>
+      ) : null}
+      {original.event ? (
+        <View style={styles.embed}>
+          <EventBlock event={original.event} />
+        </View>
+      ) : null}
 
-      {/* Keep media outside navigate Pressable so play taps work. */}
-      <PostMediaBlock post={original} recyclingKey={original.id} variant="card" priority="low" />
+      {/* Video keeps its own controls; image/text taps open the post. */}
+      {original.video ? (
+        <Pressable onPress={(e) => e.stopPropagation?.()}>
+          <PostMediaBlock post={original} recyclingKey={original.id} variant="card" priority="low" />
+        </Pressable>
+      ) : (
+        <PostMediaBlock post={original} recyclingKey={original.id} variant="card" priority="low" />
+      )}
 
       <View style={styles.stats}>
         <ReactionSummary
@@ -191,7 +207,7 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
           </Text>
         </Pressable>
       </View>
-    </View>
+    </CardWrap>
   );
 }
 

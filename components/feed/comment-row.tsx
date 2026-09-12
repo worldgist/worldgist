@@ -70,6 +70,8 @@ export function CommentRow({
           initials={comment.initials}
           color={comment.color}
           size={nested ? 28 : 36}
+          uri={comment.avatarUri}
+          verified={comment.verified}
         />
       </Pressable>
 
@@ -79,6 +81,11 @@ export function CommentRow({
             <Pressable onPress={onProfile}>
               <Text style={styles.name}>{comment.name}</Text>
             </Pressable>
+            {comment.replyToName ? (
+              <Text style={styles.replyTo} numberOfLines={1}>
+                Replying to {comment.replyToHandle || comment.replyToName}
+              </Text>
+            ) : null}
             {hasText ? (
               <MentionText text={comment.text} mentions={comment.mentions} style={styles.text} />
             ) : null}
@@ -133,7 +140,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   nested: {
-    marginLeft: 44,
+    marginLeft: 0,
     paddingVertical: 4,
   },
   highlighted: {
@@ -162,6 +169,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: AuthColors.lightText,
     marginBottom: 2,
+  },
+  replyTo: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: AuthColors.lightMuted,
+    marginBottom: 4,
   },
   text: {
     fontSize: 15,

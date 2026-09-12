@@ -102,13 +102,66 @@ export function isAbortError(error: unknown) {
   return name === 'AbortError' || message.includes('aborted');
 }
 
+/** One in-flight list_contacts at a time — a focus-effect loop used to open hundreds. */
+const SINGLETON_RPCS = new Set(['list_contacts']);
+const SINGLETON_COOLDOWN_MS = 20_000;
+const inflightRpcs = new Map<string, ReturnType<typeof rpcTimedUncached>>();
+const rpcCooldownUntil = new Map<string, number>();
+
 export async function rpcTimed(name: string, args: Record<string, unknown>, ms = 8_000) {
+  if (SINGLETON_RPCS.has(name)) {
+    const coolUntil = rpcCooldownUntil.get(name) ?? 0;
+    if (Date.now() < coolUntil) {
+      return { data: null, error: timeoutError() };
+    }
+    const existing = inflightRpcs.get(name);
+    if (existing) return existing;
+    const request = rpcTimedUncached(name, args, ms).then(
+      (result) => {
+        if (result.error) rpcCooldownUntil.set(name, Date.now() + SINGLETON_COOLDOWN_MS);
+        else rpcCooldownUntil.delete(name);
+        return result;
+      },
+      (error: unknown) => {
+        rpcCooldownUntil.set(name, Date.now() + SINGLETON_COOLDOWN_MS);
+        throw error;
+      },
+    );
+    inflightRpcs.set(name, request);
+    void request.finally(() => {
+      if (inflightRpcs.get(name) === request) inflightRpcs.delete(name);
+    });
+    return request;
+  }
+  return rpcTimedUncached(name, args, ms);
+}
+
+async function rpcTimedUncached(name: string, args: Record<string, unknown>, ms = 8_000) {
   const { startTimer } = await import('@/lib/metrics');
   const done = startTimer();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
+  const abortTimer = setTimeout(() => controller.abort(), ms);
+
+  // AbortSignal alone often does not reject hung fetches on RN/web — race a hard timeout.
+  const request = (async () => {
+    try {
+      return await supabase.rpc(name, args).abortSignal(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) throw timeoutError();
+      throw error;
+    }
+  })();
+  // After Promise.race abandons a slow request, a late reject must not surface as Uncaught.
+  void request.catch(() => undefined);
+
+  let raceTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await supabase.rpc(name, args).abortSignal(controller.signal);
+    const result = await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        raceTimer = setTimeout(() => reject(timeoutError()), ms);
+      }),
+    ]);
     if (result.error && (controller.signal.aborted || isAbortError(result.error))) {
       throw timeoutError();
     }
@@ -116,9 +169,16 @@ export async function rpcTimed(name: string, args: Record<string, unknown>, ms =
     return result;
   } catch (error) {
     done('db.latency', { rpc: name, error: '1' });
-    if (controller.signal.aborted || isAbortError(error)) throw timeoutError();
+    if (
+      controller.signal.aborted ||
+      isAbortError(error) ||
+      (error && typeof error === 'object' && (error as { code?: string }).code === 'timeout')
+    ) {
+      throw timeoutError();
+    }
     throw error;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(abortTimer);
+    if (raceTimer) clearTimeout(raceTimer);
   }
 }

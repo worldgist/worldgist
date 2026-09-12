@@ -20,9 +20,12 @@ type ProfilePhotoEditorProps = {
   onSave: () => void;
 };
 
-function fallbackTopInset() {
+function resolveTopInset(insetTop: number) {
+  if (insetTop > 0) return insetTop;
+  const metricTop = initialWindowMetrics?.insets.top ?? 0;
+  if (metricTop > 0) return metricTop;
   if (Platform.OS === 'android') return RNStatusBar.currentHeight ?? 24;
-  return initialWindowMetrics?.insets.top ?? 47;
+  return 59;
 }
 
 function EditorBody({
@@ -35,14 +38,18 @@ function EditorBody({
   const insets = useSafeAreaInsets();
   const isCover = kind === 'cover';
   const title = isCover ? 'Edit cover photo' : 'Edit profile picture';
-  const topPad = Math.max(insets.top, fallbackTopInset());
+  const topPad = resolveTopInset(insets.top) + 8;
 
   return (
     <View style={[styles.root, { paddingTop: topPad }]}>
       <StatusBar style="light" />
       <View style={styles.header}>
-        <Pressable onPress={onCancel} style={styles.headerBtn} disabled={saving} hitSlop={12}>
-          <Ionicons name="close" size={24} color={AuthColors.white} />
+        <Pressable onPress={onCancel} style={styles.headerBtn} disabled={saving} hitSlop={16}>
+          <Ionicons
+            name={Platform.OS === 'ios' ? 'chevron-back' : 'close'}
+            size={Platform.OS === 'ios' ? 28 : 24}
+            color={AuthColors.white}
+          />
         </Pressable>
         <Text style={styles.title}>{title}</Text>
         <Pressable
@@ -100,7 +107,12 @@ export function ProfilePhotoEditor({
   if (!visible || !uri) return null;
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
+    <Modal
+      visible
+      animationType="slide"
+      onRequestClose={onCancel}
+      statusBarTranslucent
+      presentationStyle="fullScreen">
       <SafeAreaProvider initialMetrics={initialWindowMetrics ?? undefined}>
         <EditorBody kind={kind} uri={uri} saving={saving} onCancel={onCancel} onSave={onSave} />
       </SafeAreaProvider>

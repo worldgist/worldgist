@@ -134,18 +134,13 @@ export function FriendsView() {
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [incomingRequests, setIncomingRequests] = useState<FriendRequestPerson[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<TextInput>(null);
   const openedRequestsRef = useRef(false);
+  const friendInFlight = useRef(new Set<string>());
 
   const q = query.trim().toLowerCase();
   const { hits: findHits, loading: searchLoading, kind: findKind } = useFindPeople(query, 24);
-
-  const reload = useCallback(() => {
-    void reloadChats();
-    void reloadContacts();
-  }, [reloadChats, reloadContacts]);
 
   const loadSuggestions = useCallback(async () => {
     setSuggestionsLoading(true);
@@ -186,8 +181,7 @@ export function FriendsView() {
           enriched.filter(
             (row) =>
               row.id !== user?.id &&
-              row.friendStatus !== 'friends' &&
-              row.friendStatus !== 'incoming' &&
+              (row.friendStatus ?? 'none') === 'none' &&
               !requestIds.has(row.supabaseId || row.id),
           ),
         );
@@ -204,9 +198,8 @@ export function FriendsView() {
 
   useFocusEffect(
     useCallback(() => {
-      reload();
       void loadSuggestions();
-    }, [loadSuggestions, reload]),
+    }, [loadSuggestions]),
   );
 
   useEffect(() => {
@@ -265,7 +258,13 @@ export function FriendsView() {
   }, [findHits, q, user?.id]);
 
   const visibleSuggestions = useMemo(
-    () => suggestions.filter((item) => !dismissed.has(item.id)),
+    () =>
+      suggestions.filter((item) => {
+        if (dismissed.has(item.id)) return false;
+        const status = item.friendStatus ?? 'none';
+        // Facebook-style: once requested / friends / incoming, leave People You May Know.
+        return status === 'none';
+      }),
     [dismissed, suggestions],
   );
 
@@ -333,102 +332,138 @@ export function FriendsView() {
 
   async function addFriend(person: SuggestedUser) {
     const id = person.supabaseId || person.id;
-    if (!id || busyId) return;
+    if (!id || friendInFlight.current.has(id)) return;
     if (isSupabaseConfigured && !isLivePostId(id)) {
       Alert.alert('Friends', 'That account was not found.');
       return;
     }
     const status = person.friendStatus ?? 'none';
-    setBusyId(id);
+
+    friendInFlight.current.add(id);
     try {
       if (status === 'outgoing') {
-        if (isSupabaseConfigured) {
-          const result = await cancelOutgoingFriendRequest(id);
-          if (result.status === 'error') {
-            Alert.alert('Friends', result.error?.message || 'Could not cancel that friend request.');
-            return;
-          }
-        }
+        // Restore card if they cancel a pending request from elsewhere.
+        setDismissed((prev) => {
+          if (!prev.has(person.id)) return prev;
+          const next = new Set(prev);
+          next.delete(person.id);
+          return next;
+        });
         setSuggestions((prev) =>
           prev.map((row) =>
-            row.id === person.id
-              ? { ...row, viewerFollowing: false, friendStatus: 'none' }
-              : row,
+            row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
           ),
         );
-        return;
-      }
-      if (isSupabaseConfigured) {
-        const result = await followUser(id);
+        if (!isSupabaseConfigured) return;
+        const result = await cancelOutgoingFriendRequest(id);
         if (result.status === 'error') {
-          Alert.alert('Friends', result.error?.message || 'Could not send that friend request.');
-          return;
+          setDismissed((prev) => new Set(prev).add(person.id));
+          Alert.alert('Friends', result.error?.message || 'Could not cancel that friend request.');
         }
-        const nextStatus = result.data?.status === 'friends' ? 'friends' : 'outgoing';
-        setSuggestions((prev) =>
-          prev.map((row) =>
-            row.id === person.id
-              ? {
-                  ...row,
-                  viewerFollowing: nextStatus === 'friends',
-                  friendStatus: nextStatus,
-                }
-              : row,
-          ),
-        );
         return;
       }
+
+      // Facebook-style: remove from People You May Know immediately.
+      setDismissed((prev) => new Set(prev).add(person.id));
+      setSuggestions((prev) =>
+        prev.map((row) =>
+          row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'outgoing' } : row,
+        ),
+      );
+      if (!isSupabaseConfigured) return;
+      const result = await followUser(id);
+      if (result.status === 'error') {
+        setDismissed((prev) => {
+          const next = new Set(prev);
+          next.delete(person.id);
+          return next;
+        });
+        setSuggestions((prev) =>
+          prev.map((row) =>
+            row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
+          ),
+        );
+        Alert.alert('Friends', result.error?.message || 'Could not send that friend request.');
+        return;
+      }
+      const nextStatus = result.data?.status === 'friends' ? 'friends' : 'outgoing';
       setSuggestions((prev) =>
         prev.map((row) =>
           row.id === person.id
-            ? { ...row, viewerFollowing: false, friendStatus: 'outgoing' }
+            ? {
+                ...row,
+                viewerFollowing: nextStatus === 'friends',
+                friendStatus: nextStatus,
+              }
             : row,
         ),
       );
     } catch (error) {
+      setDismissed((prev) => {
+        const next = new Set(prev);
+        next.delete(person.id);
+        return next;
+      });
+      setSuggestions((prev) =>
+        prev.map((row) =>
+          row.id === person.id ? { ...row, viewerFollowing: false, friendStatus: 'none' } : row,
+        ),
+      );
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not send that friend request.'));
     } finally {
-      setBusyId(null);
+      friendInFlight.current.delete(id);
     }
   }
 
   async function confirmIncoming(person: FriendRequestPerson) {
-    if (busyId) return;
-    setBusyId(person.requestId);
+    const id = person.requestId;
+    if (!id || friendInFlight.current.has(id)) return;
+    const snapshot = incomingRequests;
+    const peerId = person.userId;
+    // Optimistic: remove request + hide from suggestions (Facebook-style).
+    setIncomingRequests((prev) => prev.filter((row) => row.requestId !== id));
+    if (peerId) {
+      setDismissed((prev) => new Set(prev).add(peerId));
+      setSuggestions((prev) =>
+        prev.filter((row) => (row.supabaseId || row.id) !== peerId && row.id !== peerId),
+      );
+    }
+    friendInFlight.current.add(id);
     try {
-      const result = await confirmFriendRequest(person.requestId);
+      const result = await confirmFriendRequest(id);
       if (result.status === 'error') {
+        setIncomingRequests(snapshot);
         Alert.alert('Friends', result.error?.message || 'Could not confirm that friend request.');
         return;
       }
-      setIncomingRequests((prev) => prev.filter((row) => row.requestId !== person.requestId));
       reloadContacts();
       reloadChats();
     } catch (error) {
+      setIncomingRequests(snapshot);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
     } finally {
-      setBusyId(null);
+      friendInFlight.current.delete(id);
     }
   }
 
   async function deleteIncoming(person: FriendRequestPerson) {
-    if (busyId) return;
-    setBusyId(person.requestId);
+    const id = person.requestId;
+    if (!id || friendInFlight.current.has(id)) return;
+    const snapshot = incomingRequests;
+    setIncomingRequests((prev) => prev.filter((row) => row.requestId !== id));
+    if (id.startsWith('demo-req-')) return;
+    friendInFlight.current.add(id);
     try {
-      if (person.requestId.startsWith('demo-req-')) {
-        setIncomingRequests((prev) => prev.filter((row) => row.requestId !== person.requestId));
-        return;
-      }
-      const result = await deleteFriendRequest(person.requestId);
+      const result = await deleteFriendRequest(id);
       if (result.status === 'error') {
+        setIncomingRequests(snapshot);
         Alert.alert('Friends', result.error?.message || 'Could not delete that friend request.');
-        return;
       }
-      setIncomingRequests((prev) => prev.filter((row) => row.requestId !== person.requestId));
     } catch (error) {
+      setIncomingRequests(snapshot);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not delete that friend request.'));
     } finally {
-      setBusyId(null);
+      friendInFlight.current.delete(id);
     }
   }
 
@@ -555,7 +590,6 @@ export function FriendsView() {
                 <FriendsRequestCard
                   key={`req-${person.requestId}`}
                   person={person}
-                  busy={busyId === person.requestId}
                   onOpen={() => openRequestProfile(person)}
                   onConfirm={() => void confirmIncomingGuarded(person)}
                   onDelete={() => void deleteIncoming(person)}
@@ -694,7 +728,6 @@ export function FriendsView() {
                       key={person.id}
                       person={person}
                       friendStatus={person.friendStatus ?? 'none'}
-                      busy={busyId === (person.supabaseId || person.id)}
                       onOpen={() => openAccount(person.supabaseId || person.id, person)}
                       onAdd={() => void addFriend(person)}
                       onRemove={() => removeSuggestion(person)}
