@@ -84,7 +84,7 @@ function isFriendRequestKind(kind: NotificationKind) {
 type Section = { title: string; data: AppNotification[] };
 
 export default function NotificationsScreen() {
-  const { items, unreadCount, markRead, markUnread, markAllRead, removeItem, reload } =
+  const { items, unreadCount, markRead, markUnread, markAllRead, removeItem, reload, isStale } =
     useNotifications();
   const { profile, accountById } = useProfile();
   const { mine, recent, viewed, openStatus } = useStatus();
@@ -96,8 +96,8 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void reload();
-    }, [reload]),
+      if (isStale) void reload();
+    }, [isStale, reload]),
   );
 
   async function onRefresh() {

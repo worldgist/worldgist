@@ -77,6 +77,10 @@ export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read';
 
 export type ChatMessage = {
   id: string;
+  /** Stable send id — matches optimistic UI to realtime / DB rows. */
+  clientMessageId?: string;
+  /** Server-assigned per-conversation order (preferred sort key). */
+  seq?: number;
   text: string;
   fromMe: boolean;
   time: string;

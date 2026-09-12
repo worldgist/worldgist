@@ -4,10 +4,11 @@ import type { FeedTab } from '@/constants/feed';
 import type { AppNotification } from '@/constants/notifications';
 import { BELL_EXCLUDED_KINDS, isBellNotificationKind } from '@/constants/notifications';
 import type { NewsPost } from '@/constants/news';
-import { empty, fail, ok, runMutation, runQuery, withRetry, type ApiResult, type Paginated } from '@/lib/api-result';
+import { empty, fail, ok, runMutation, runQuery, withRetry, type ApiResult, type FeedPagePayload, type Paginated } from '@/lib/api-result';
 import { dbNotificationToApp } from '@/lib/realtime';
 import type { FeedCursor } from '@/lib/feed-cache';
-import { fetchLiveMessages, insertLiveMessage } from '@/lib/live-chat';
+import { fetchLiveMessages } from '@/lib/live-chat';
+import { insertLiveMessage } from '@/lib/send-live-message';
 import { isLivePostId } from '@/lib/post-id';
 import {
   createLivePost,
@@ -43,8 +44,13 @@ import {
 export type { ApiResult, Paginated } from '@/lib/api-result';
 export type { CreateLivePostInput };
 
-function asPage(items: NewsPost[], cursor: FeedCursor, hasMore: boolean): Paginated<NewsPost> {
-  return { items, nextCursor: cursor, hasMore };
+function asPage(
+  items: NewsPost[],
+  cursor: FeedCursor,
+  hasMore: boolean,
+  reactions?: { id: string; liked: boolean; saved: boolean }[],
+): FeedPagePayload {
+  return { items, nextCursor: cursor, hasMore, reactions };
 }
 
 export async function getHomeFeed(
@@ -53,10 +59,14 @@ export async function getHomeFeed(
   limit?: number,
   options?: { bypassCache?: boolean },
 ) {
-  return runQuery(async () => {
-    const page = await fetchFeedPage(tab, cursor, limit, options);
-    return asPage(page.items, page.cursor, page.hasMore);
-  }, 'Could not load the feed.');
+  return runQuery(
+    async () => {
+      const page = await fetchFeedPage(tab, cursor, limit, options);
+      return asPage(page.items, page.cursor, page.hasMore, page.reactions);
+    },
+    'Could not load the feed.',
+    { action: 'home_feed', tab },
+  );
 }
 
 export async function getForYouFeed(cursor: FeedCursor = null, limit?: number) {
@@ -210,20 +220,25 @@ export async function markNotificationRead(id: string, read = true) {
   if (userId) void invalidateNotificationsUnread(userId);
 }
 
-export async function getUnreadNotificationCount() {
+export async function getUnreadNotificationCount(options?: { bypass?: boolean }) {
   if (!isSupabaseConfigured) return 0;
   const userId = await sessionUserId();
   if (!userId) return 0;
-  return withCache(notificationsUnreadKey(userId), CACHE_TTL_SEC.notificationsUnread, async () => {
-    const { count, error } = await supabase
-      .from('notifications')
-      .select('id', { count: 'exact', head: true })
-      .eq('recipient_id', userId)
-      .not('kind', 'in', `(${BELL_EXCLUDED_KINDS.join(',')})`)
-      .is('read_at', null);
-    if (error) return 0;
-    return count ?? 0;
-  });
+  return withCache(
+    notificationsUnreadKey(userId),
+    CACHE_TTL_SEC.notificationsUnread,
+    async () => {
+      const { count, error } = await supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('recipient_id', userId)
+        .not('kind', 'in', `(${BELL_EXCLUDED_KINDS.join(',')})`)
+        .is('read_at', null);
+      if (error) return 0;
+      return count ?? 0;
+    },
+    { bypass: options?.bypass },
+  );
 }
 
 export async function getNotifications(limit = 20): Promise<ApiResult<Paginated<AppNotification>>> {
@@ -257,6 +272,7 @@ export async function sendMessage(input: {
   mediaUrl?: string;
   mediaKind?: 'image' | 'video' | 'audio' | 'file';
   id?: string;
+  clientMessageId?: string;
 }) {
   return runMutation(() => insertLiveMessage(input), 'Could not send that message.');
 }

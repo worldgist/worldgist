@@ -29,11 +29,17 @@ import { ObservabilityProvider } from '@/context/observability-context';
 import { RealtimeProvider } from '@/context/realtime-context';
 import { AppQueryProvider } from '@/context/query-provider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useOutgoingMessageQueueWorker } from '@/hooks/use-outgoing-message-queue';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 export const unstable_settings = {
   anchor: '(tabs)',
 };
+
+function OutgoingQueueBootstrap() {
+  useOutgoingMessageQueueWorker();
+  return null;
+}
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
@@ -54,6 +60,7 @@ export default function RootLayout() {
         <AppSettingsProvider>
         <AuthProvider>
         <AuthGate>
+        <OutgoingQueueBootstrap />
         <RealtimeProvider>
         <IncomingCallProvider>
         <NotificationsProvider>

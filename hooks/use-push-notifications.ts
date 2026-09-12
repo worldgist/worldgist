@@ -1,4 +1,7 @@
 import { useAuth } from '@/context/auth-context';
+import { useChatCounts } from '@/context/chat-counts-context';
+import { useRealtime } from '@/context/realtime-context';
+import { isBellNotificationKind } from '@/constants/notifications';
 import { openIncomingCallFromPush } from '@/lib/open-call-push';
 import {
   configurePush,
@@ -11,7 +14,9 @@ import {
   type PushPayload,
 } from '@/lib/push';
 import { chatThreadParams } from '@/lib/open-account';
+import { queryKeys } from '@/lib/query-keys';
 import { router, usePathname } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
@@ -55,9 +60,14 @@ export function openPushPayload(payload: PushPayload, viewerId?: string | null, 
 
 export function usePushNotifications() {
   const { user } = useAuth();
+  const { addUnread } = useChatCounts();
+  const { activeConversationId } = useRealtime();
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const pathRef = useRef(pathname);
   pathRef.current = pathname;
+  const activeChatRef = useRef(activeConversationId);
+  activeChatRef.current = activeConversationId;
   const tokenRef = useRef<string | null>(null);
   const opened = useRef<string | null>(null);
 
@@ -72,6 +82,7 @@ export function usePushNotifications() {
       return;
     }
     let alive = true;
+    const userId = user.id;
 
     const syncToken = () => {
       void registerPushToken().then((token) => {
@@ -87,19 +98,32 @@ export function usePushNotifications() {
 
     const handle = (payload: PushPayload) => {
       if (payload.kind === 'call') {
-        void openIncomingCallFromPush(payload, user.id, pathRef.current);
+        void openIncomingCallFromPush(payload, userId, pathRef.current);
         return;
       }
       const key = JSON.stringify(payload);
       if (opened.current === key) return;
       opened.current = key;
-      openPushPayload(payload, user.id, pathRef.current);
+      openPushPayload(payload, userId, pathRef.current);
     };
 
     const stopResponse = subscribePushResponse(handle);
     const stopReceived = subscribePushReceived((payload) => {
-      if (payload.kind !== 'call') return;
-      void openIncomingCallFromPush(payload, user.id, pathRef.current);
+      if (payload.kind === 'call') {
+        void openIncomingCallFromPush(payload, userId, pathRef.current);
+        return;
+      }
+      if (payload.kind === 'message' && payload.conversationId) {
+        // Foreground inbox realtime already bumps the badge; push is for background catch-up.
+        if (AppState.currentState !== 'active' && activeChatRef.current !== payload.conversationId) {
+          addUnread(payload.conversationId, 1);
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations(userId) });
+        return;
+      }
+      if (payload.kind && isBellNotificationKind(payload.kind)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.notifications(userId) });
+      }
     });
 
     return () => {
@@ -108,7 +132,7 @@ export function usePushNotifications() {
       stopResponse();
       stopReceived();
     };
-  }, [user?.id]);
+  }, [addUnread, queryClient, user?.id]);
 }
 
 export { parsePushData };

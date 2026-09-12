@@ -1,12 +1,14 @@
 import type { PublicAccount } from '@/constants/accounts';
+import {
+  AUTHOR_LITE_COLUMNS,
+  authorLiteToAccountPreview,
+  rowToAuthorLite,
+  type AuthorLiteRow,
+} from '@/lib/author-lite';
 import { fetchBlockedIds } from '@/lib/moderation';
 import { toSafeUserMessage } from '@/lib/errors';
 import { logError } from '@/lib/log';
-import { rowToPublicAccount, type ProfileRow } from '@/lib/profile-api';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-
-const PROFILE_COLUMNS =
-  'id, username, full_name, display_name, bio, avatar_url, cover_url, location, website, cover_line, followers_count, following_count, posts_count, replies_count, media_count, likes_count, verified, verification_status, created_at';
 
 export async function updateAccountEmail(email: string) {
   const { error } = await supabase.auth.updateUser({ email });
@@ -44,10 +46,10 @@ export async function updateAccountPassword(current: string, next: string) {
 export async function fetchBlockedAccounts(): Promise<PublicAccount[]> {
   const ids = await fetchBlockedIds();
   if (!ids.length || !isSupabaseConfigured) return [];
-  const { data, error } = await supabase.from('profiles').select(PROFILE_COLUMNS).in('id', ids);
+  const { data, error } = await supabase.from('profiles').select(AUTHOR_LITE_COLUMNS).in('id', ids);
   if (error) {
     logError('database', error, { action: 'blocked_profiles' });
     return [];
   }
-  return ((data ?? []) as ProfileRow[]).map((row) => rowToPublicAccount(row));
+  return ((data ?? []) as AuthorLiteRow[]).map((row) => authorLiteToAccountPreview(rowToAuthorLite(row)));
 }

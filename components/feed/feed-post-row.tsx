@@ -8,6 +8,7 @@ import { type NewsPost } from '@/constants/news';
 import { XColors, XSpacing, XTypography } from '@/constants/x-ui';
 import { postShareMessage, useEngagement } from '@/context/engagement-context';
 import { useFeedActions } from '@/context/feed-context';
+import { accountPreviewFromPost } from '@/lib/author-lite';
 import { openAccount } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
 import { Ionicons } from '@expo/vector-icons';
@@ -79,7 +80,7 @@ function FeedPostRowInner({ post, onPress, showPinned }: FeedPostRowProps) {
       ) : null}
 
       <View style={styles.main}>
-        <Pressable onPress={() => openAccount(original.authorId)} hitSlop={6} style={styles.avatarCol}>
+        <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} hitSlop={6} style={styles.avatarCol}>
           <Avatar
             initials={original.initials}
             color={original.color}
@@ -91,7 +92,7 @@ function FeedPostRowInner({ post, onPress, showPinned }: FeedPostRowProps) {
 
         <View style={styles.body}>
           <View style={styles.head}>
-            <Pressable onPress={() => openAccount(original.authorId)} style={styles.names} hitSlop={4}>
+            <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} style={styles.names} hitSlop={4}>
               <Text style={styles.name} numberOfLines={1}>
                 {original.source}
               </Text>

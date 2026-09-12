@@ -12,19 +12,23 @@ import {
   markNotificationRead,
 } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
+import { CACHE_TTL_MS } from '@/lib/cache-keys';
 import { toSafeUserMessage } from '@/lib/errors';
 import { logError } from '@/lib/log';
 import { setMessagePushEnabled } from '@/lib/message-push-gate';
 import { isLivePostId } from '@/lib/post-id';
 import { recordMetric } from '@/lib/metrics';
+import { queryKeys } from '@/lib/query-keys';
 import {
   dbNotificationToApp,
   notificationRowUnread,
   subscribeNotificationBell,
 } from '@/lib/realtime';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import { invalidateNotificationsUnread } from '@/lib/upstash-cache';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import {
   createContext,
@@ -36,7 +40,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 
 const PREFS_KEY = 'wg:notification-prefs';
 
@@ -51,6 +55,11 @@ const ALL_PREFS: Record<NotificationPrefKey, boolean> = {
   trending: true,
 };
 
+type NotificationsCache = {
+  items: AppNotification[];
+  unreadTotal: number;
+};
+
 type NotificationsContextValue = {
   items: AppNotification[];
   prefs: Record<NotificationPrefKey, boolean>;
@@ -61,31 +70,82 @@ type NotificationsContextValue = {
   removeItem: (id: string) => void;
   togglePref: (key: NotificationPrefKey) => void;
   reload: () => Promise<void>;
+  isStale: boolean;
 };
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
-function seedUnread() {
-  return SEED_NOTIFICATIONS.filter(
-    (item) => item.unread && isBellNotificationKind(item.kind),
-  ).length;
+function seedCache(): NotificationsCache {
+  const items = SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind));
+  return {
+    items,
+    unreadTotal: items.filter((item) => item.unread).length,
+  };
+}
+
+function emptyCache(): NotificationsCache {
+  return { items: [], unreadTotal: 0 };
 }
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   usePushNotifications();
-  const [items, setItems] = useState<AppNotification[]>(
-    isSupabaseConfigured
-      ? []
-      : SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)),
-  );
-  const [unreadTotal, setUnreadTotal] = useState(isSupabaseConfigured ? 0 : seedUnread());
+  const userId = user?.id;
+  const key = queryKeys.notifications(userId ?? 'anon');
+
   const [prefs, setPrefs] = useState(ALL_PREFS);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-  const hydrateRef = useRef<() => Promise<void>>(async () => undefined);
   /** Skip optimistic unread double-count when we already applied a local mark-read. */
   const localReadRef = useRef<Set<string>>(new Set());
+
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<NotificationsCache> => {
+      if (!isSupabaseConfigured || !userId) {
+        return isSupabaseConfigured ? emptyCache() : seedCache();
+      }
+      const [list, count] = await Promise.all([
+        getNotifications(40),
+        getUnreadNotificationCount({ bypass: true }),
+      ]);
+      const items =
+        list.status === 'success'
+          ? list.data.items.filter((item) => isBellNotificationKind(item.kind))
+          : [];
+      localReadRef.current.clear();
+      return { items, unreadTotal: count };
+    },
+    enabled: Boolean(userId) || !isSupabaseConfigured,
+    staleTime: CACHE_TTL_MS.notifications,
+    gcTime: 15 * 60_000,
+    initialData: !isSupabaseConfigured ? seedCache() : undefined,
+  });
+
+  const cache = query.data ?? emptyCache();
+  const items = cache.items;
+  const unreadTotal = cache.unreadTotal;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const patchCache = useCallback(
+    (updater: (current: NotificationsCache) => NotificationsCache) => {
+      queryClient.setQueryData<NotificationsCache>(key, (current) => updater(current ?? emptyCache()));
+    },
+    [key, queryClient],
+  );
+
+  const refreshUnreadTotal = useCallback(
+    async (mode: 'exact' | 'floor' = 'exact') => {
+      if (!userId) return;
+      await invalidateNotificationsUnread(userId);
+      const count = await getUnreadNotificationCount({ bypass: true });
+      patchCache((current) => ({
+        ...current,
+        unreadTotal: mode === 'floor' ? Math.max(current.unreadTotal, count) : count,
+      }));
+    },
+    [patchCache, userId],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -95,8 +155,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         const parsed = JSON.parse(raw) as Partial<Record<NotificationPrefKey, boolean>>;
         setPrefs((current) => {
           const next = { ...current };
-          (Object.keys(ALL_PREFS) as NotificationPrefKey[]).forEach((key) => {
-            if (typeof parsed[key] === 'boolean') next[key] = parsed[key]!;
+          (Object.keys(ALL_PREFS) as NotificationPrefKey[]).forEach((prefKey) => {
+            if (typeof parsed[prefKey] === 'boolean') next[prefKey] = parsed[prefKey]!;
           });
           return next;
         });
@@ -114,46 +174,30 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [prefs.messages]);
 
   const reload = useCallback(async () => {
-    if (!isSupabaseConfigured || !user?.id) {
-      if (!isSupabaseConfigured) {
-        setItems(SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)));
-        setUnreadTotal(seedUnread());
-      }
-      return;
-    }
-    const [list, count] = await Promise.all([getNotifications(40), getUnreadNotificationCount()]);
-    if (list.status === 'success') {
-      setItems(list.data.items.filter((item) => isBellNotificationKind(item.kind)));
-    }
-    setUnreadTotal(count);
-    localReadRef.current.clear();
-  }, [user?.id]);
-  hydrateRef.current = reload;
+    await queryClient.invalidateQueries({ queryKey: key });
+    await query.refetch();
+  }, [key, query, queryClient]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !user?.id) {
-      setItems(
-        isSupabaseConfigured
-          ? []
-          : SEED_NOTIFICATIONS.filter((item) => isBellNotificationKind(item.kind)),
-      );
-      setUnreadTotal(isSupabaseConfigured ? 0 : seedUnread());
-      return;
-    }
-    const myId = user.id;
-    void hydrateRef.current();
-    return subscribeNotificationBell(myId, {
+    if (!isSupabaseConfigured || !userId) return;
+
+    return subscribeNotificationBell(userId, {
       onInsert: (row) => {
         if (row.kind === 'message' || !isBellNotificationKind(String(row.kind ?? ''))) return;
         const mapped = dbNotificationToApp(row);
         if (mapped) {
-          setItems((current) => (current.some((item) => item.id === mapped.id) ? current : [mapped, ...current]));
+          patchCache((current) => ({
+            ...current,
+            items: current.items.some((item) => item.id === mapped.id)
+              ? current.items
+              : [mapped, ...current.items],
+          }));
         }
         if (notificationRowUnread(row)) {
-          setUnreadTotal((current) => current + 1);
+          patchCache((current) => ({ ...current, unreadTotal: current.unreadTotal + 1 }));
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
-        void getUnreadNotificationCount().then(setUnreadTotal);
+        void refreshUnreadTotal('floor');
         const createdAt = typeof row.created_at === 'string' ? row.created_at : undefined;
         if (createdAt) {
           recordMetric('realtime.latency', Date.now() - new Date(createdAt).getTime());
@@ -163,15 +207,18 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         const mapped = dbNotificationToApp(next);
         const id = typeof next.id === 'string' ? next.id : mapped?.id;
         if (mapped && isBellNotificationKind(mapped.kind)) {
-          setItems((current) => {
-            const index = current.findIndex((item) => item.id === mapped.id);
-            if (index < 0) return [mapped, ...current];
-            const copy = current.slice();
+          patchCache((current) => {
+            const index = current.items.findIndex((item) => item.id === mapped.id);
+            if (index < 0) return { ...current, items: [mapped, ...current.items] };
+            const copy = current.items.slice();
             copy[index] = mapped;
-            return copy;
+            return { ...current, items: copy };
           });
         } else if (id) {
-          setItems((current) => current.filter((item) => item.id !== id));
+          patchCache((current) => ({
+            ...current,
+            items: current.items.filter((item) => item.id !== id),
+          }));
         }
         if (mapped && !isBellNotificationKind(mapped.kind)) {
           return;
@@ -185,26 +232,43 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (wasUnread === true && !isUnread) {
-          setUnreadTotal((current) => Math.max(0, current - 1));
+          patchCache((current) => ({
+            ...current,
+            unreadTotal: Math.max(0, current.unreadTotal - 1),
+          }));
         } else if (wasUnread === false && isUnread) {
-          setUnreadTotal((current) => current + 1);
+          patchCache((current) => ({ ...current, unreadTotal: current.unreadTotal + 1 }));
         } else if (!knewOld) {
-          void getUnreadNotificationCount().then(setUnreadTotal);
+          void refreshUnreadTotal('floor');
         }
       },
       onDelete: (row) => {
         const id = typeof row.id === 'string' ? row.id : '';
         if (!id) return;
-        setItems((current) => current.filter((item) => item.id !== id));
-        if (notificationRowUnread(row)) {
-          setUnreadTotal((current) => Math.max(0, current - 1));
-        }
+        patchCache((current) => ({
+          items: current.items.filter((item) => item.id !== id),
+          unreadTotal: notificationRowUnread(row)
+            ? Math.max(0, current.unreadTotal - 1)
+            : current.unreadTotal,
+        }));
       },
       onStatus: (status) => {
-        if (status === 'SUBSCRIBED') void hydrateRef.current();
+        if (status === 'SUBSCRIBED') {
+          void queryClient.invalidateQueries({ queryKey: key });
+        }
       },
     });
-  }, [user?.id]);
+  }, [key, patchCache, queryClient, refreshUnreadTotal, userId]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !userId) return;
+    const app = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations(userId) });
+    });
+    return () => app.remove();
+  }, [key, queryClient, userId]);
 
   const visible = useMemo(
     () =>
@@ -216,82 +280,114 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     [items, prefs],
   );
 
-  // Badge matches what the Notifications list can show (not hidden likes/comments/etc.).
-  const unreadCount = visible.filter((item) => item.unread).length;
+  // Prefer server total so unread past the cached page still badges; respect prefs when they hide kinds.
+  const unreadCount = useMemo(() => {
+    const fromList = visible.filter((item) => item.unread).length;
+    const hidingKinds = (Object.keys(ALL_PREFS) as NotificationPrefKey[]).some((prefKey) => {
+      if (prefKey === 'messages') return false;
+      return !prefs[prefKey];
+    });
+    if (hidingKinds) return fromList;
+    return Math.max(fromList, unreadTotal);
+  }, [prefs, unreadTotal, visible]);
 
-  const markRead = useCallback((id: string) => {
-    const hit = itemsRef.current.find((item) => item.id === id);
-    if (!hit?.unread) return;
-    localReadRef.current.add(id);
-    setUnreadTotal((count) => Math.max(0, count - 1));
-    setItems((current) =>
-      current.map((item) => (item.id === id && item.unread ? { ...item, unread: false } : item)),
-    );
-    if (isLivePostId(id) && isSupabaseConfigured) {
-      void markNotificationRead(id, true).catch((error) => {
-        localReadRef.current.delete(id);
-        logError('api', error, { action: 'mark_notification_read' });
-        setItems((current) =>
-          current.map((item) => (item.id === id ? { ...item, unread: true } : item)),
-        );
-        setUnreadTotal((count) => count + 1);
-      });
-    }
-  }, []);
+  const markRead = useCallback(
+    (id: string) => {
+      const hit = itemsRef.current.find((item) => item.id === id);
+      if (!hit?.unread) return;
+      localReadRef.current.add(id);
+      patchCache((current) => ({
+        unreadTotal: Math.max(0, current.unreadTotal - 1),
+        items: current.items.map((item) =>
+          item.id === id && item.unread ? { ...item, unread: false } : item,
+        ),
+      }));
+      if (isLivePostId(id) && isSupabaseConfigured) {
+        void markNotificationRead(id, true).catch((error) => {
+          localReadRef.current.delete(id);
+          logError('api', error, { action: 'mark_notification_read' });
+          patchCache((current) => ({
+            unreadTotal: current.unreadTotal + 1,
+            items: current.items.map((item) => (item.id === id ? { ...item, unread: true } : item)),
+          }));
+        });
+      }
+    },
+    [patchCache],
+  );
 
-  const markUnread = useCallback((id: string) => {
-    const hit = itemsRef.current.find((item) => item.id === id);
-    if (!hit || hit.unread) return;
-    localReadRef.current.add(id);
-    setUnreadTotal((count) => count + 1);
-    setItems((current) =>
-      current.map((item) => (item.id === id && !item.unread ? { ...item, unread: true } : item)),
-    );
-    if (isLivePostId(id) && isSupabaseConfigured) {
-      void markNotificationRead(id, false).catch((error) => {
-        localReadRef.current.delete(id);
-        logError('api', error, { action: 'mark_notification_unread' });
-        setItems((current) =>
-          current.map((item) => (item.id === id ? { ...item, unread: false } : item)),
-        );
-        setUnreadTotal((count) => Math.max(0, count - 1));
-      });
-    }
-  }, []);
+  const markUnread = useCallback(
+    (id: string) => {
+      const hit = itemsRef.current.find((item) => item.id === id);
+      if (!hit || hit.unread) return;
+      localReadRef.current.add(id);
+      patchCache((current) => ({
+        unreadTotal: current.unreadTotal + 1,
+        items: current.items.map((item) =>
+          item.id === id && !item.unread ? { ...item, unread: true } : item,
+        ),
+      }));
+      if (isLivePostId(id) && isSupabaseConfigured) {
+        void markNotificationRead(id, false).catch((error) => {
+          localReadRef.current.delete(id);
+          logError('api', error, { action: 'mark_notification_unread' });
+          patchCache((current) => ({
+            unreadTotal: Math.max(0, current.unreadTotal - 1),
+            items: current.items.map((item) =>
+              item.id === id ? { ...item, unread: false } : item,
+            ),
+          }));
+        });
+      }
+    },
+    [patchCache],
+  );
 
   const markAllRead = useCallback(() => {
-    const hadUnread = itemsRef.current.some((item) => item.unread);
+    const previous = itemsRef.current;
+    const hadUnread = previous.some((item) => item.unread);
     if (!hadUnread && unreadTotal <= 0) return;
 
-    const previous = itemsRef.current;
-    setItems((current) => current.map((item) => (item.unread ? { ...item, unread: false } : item)));
-    setUnreadTotal(0);
+    patchCache((current) => ({
+      unreadTotal: 0,
+      items: current.items.map((item) => (item.unread ? { ...item, unread: false } : item)),
+    }));
     for (const item of previous) {
       if (item.unread) localReadRef.current.add(item.id);
     }
 
-    if (!isSupabaseConfigured || !user?.id) return;
+    if (!isSupabaseConfigured || !userId) return;
 
     void markAllNotificationsRead()
-      .then(() => getUnreadNotificationCount().then(setUnreadTotal))
+      .then(() => getUnreadNotificationCount())
+      .then((count) => {
+        patchCache((current) => ({ ...current, unreadTotal: count }));
+      })
       .catch((error) => {
         logError('api', error, { action: 'mark_all_notifications_read' });
-        setItems(previous);
-        setUnreadTotal(previous.filter((item) => item.unread).length);
+        patchCache(() => ({
+          items: previous,
+          unreadTotal: previous.filter((item) => item.unread).length,
+        }));
         localReadRef.current.clear();
         Alert.alert('Notifications', toSafeUserMessage(error, 'Could not mark notifications as read.'));
       });
-  }, [user?.id, unreadTotal]);
+  }, [patchCache, unreadTotal, userId]);
 
-  const removeItem = useCallback((id: string) => {
-    const hit = itemsRef.current.find((item) => item.id === id);
-    if (hit?.unread) setUnreadTotal((count) => Math.max(0, count - 1));
-    setItems((current) => current.filter((item) => item.id !== id));
-  }, []);
+  const removeItem = useCallback(
+    (id: string) => {
+      const hit = itemsRef.current.find((item) => item.id === id);
+      patchCache((current) => ({
+        items: current.items.filter((item) => item.id !== id),
+        unreadTotal: hit?.unread ? Math.max(0, current.unreadTotal - 1) : current.unreadTotal,
+      }));
+    },
+    [patchCache],
+  );
 
-  const togglePref = useCallback((key: NotificationPrefKey) => {
+  const togglePref = useCallback((prefKey: NotificationPrefKey) => {
     setPrefs((current) => {
-      const next = { ...current, [key]: !current[key] };
+      const next = { ...current, [prefKey]: !current[prefKey] };
       void AsyncStorage.setItem(PREFS_KEY, JSON.stringify(next));
       return next;
     });
@@ -308,8 +404,20 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       removeItem,
       togglePref,
       reload,
+      isStale: query.isStale,
     }),
-    [visible, prefs, unreadCount, markRead, markUnread, markAllRead, removeItem, togglePref, reload],
+    [
+      visible,
+      prefs,
+      unreadCount,
+      markRead,
+      markUnread,
+      markAllRead,
+      removeItem,
+      togglePref,
+      reload,
+      query.isStale,
+    ],
   );
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;

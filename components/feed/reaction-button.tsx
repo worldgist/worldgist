@@ -2,6 +2,7 @@ import { ReactionPicker } from '@/components/feed/reaction-picker';
 import { AuthColors } from '@/constants/auth';
 import { reactionOf, type ReactionKind } from '@/constants/reactions';
 import { useEngagement } from '@/context/engagement-context';
+import { usePostSocial } from '@/hooks/use-post-social';
 import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type View as RNView } from 'react-native';
@@ -15,11 +16,12 @@ type ReactionButtonProps = {
 
 /** Facebook Like button: tap toggles Like, long-press opens emoji reactions. */
 export function ReactionButton({ postId, compact, fill = true }: ReactionButtonProps) {
-  const { getReaction, setReaction } = useEngagement();
+  const { setReaction } = useEngagement();
+  const social = usePostSocial(postId);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [anchorY, setAnchorY] = useState(420);
   const buttonRef = useRef<RNView>(null);
-  const reaction = getReaction(postId);
+  const reaction = social.reaction;
   const def = reactionOf(reaction);
 
   function openPicker() {
@@ -83,8 +85,8 @@ type ReactionSummaryProps = {
 
 /** Facebook-style stacked reaction emoji bubbles. */
 export function ReactionSummary({ postId, likes, likeCountLabel }: ReactionSummaryProps) {
-  const { getReaction } = useEngagement();
-  const reaction = getReaction(postId);
+  const social = usePostSocial(postId);
+  const reaction = social.reaction;
   const def = reactionOf(reaction);
 
   if (likes <= 0 && !reaction) {
@@ -101,22 +103,16 @@ export function ReactionSummary({ postId, likes, likeCountLabel }: ReactionSumma
     bubbles.push({ emoji: '😆', key: 'haha' });
   }
 
-  const unique = bubbles.filter(
-    (item, index, arr) => arr.findIndex((row) => row.key === item.key) === index,
-  );
-
   return (
     <View style={styles.summary}>
       <View style={styles.bubbles}>
-        {unique.slice(0, 3).map((item, index) => (
-          <View
-            key={item.key}
-            style={[styles.bubble, { zIndex: 3 - index, marginLeft: index === 0 ? 0 : -4 }]}>
-            <Text style={styles.bubbleEmojiText}>{item.emoji}</Text>
+        {bubbles.slice(0, 3).map((item, index) => (
+          <View key={item.key} style={[styles.bubble, index > 0 && styles.bubbleOverlap]}>
+            <Text style={styles.bubbleEmoji}>{item.emoji}</Text>
           </View>
         ))}
       </View>
-      <Text style={styles.statsMuted}>{likeCountLabel}</Text>
+      <Text style={styles.statsText}>{likeCountLabel}</Text>
     </View>
   );
 }
@@ -133,7 +129,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   compact: {
-    flex: 0,
     paddingVertical: 4,
     gap: 4,
   },
@@ -146,16 +141,12 @@ const styles = StyleSheet.create({
     color: '#65676B',
   },
   labelCompact: {
-    fontSize: 13,
-  },
-  statsMuted: {
-    marginLeft: 8,
-    fontSize: 13,
-    color: AuthColors.lightMuted,
+    fontSize: 12,
   },
   summary: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   bubbles: {
     flexDirection: 'row',
@@ -165,14 +156,24 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
+    backgroundColor: AuthColors.white,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: AuthColors.white,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: AuthColors.white,
   },
-  bubbleEmojiText: {
+  bubbleOverlap: {
+    marginLeft: -6,
+  },
+  bubbleEmoji: {
     fontSize: 11,
-    lineHeight: 13,
+  },
+  statsText: {
+    fontSize: 13,
+    color: '#65676B',
+  },
+  statsMuted: {
+    fontSize: 13,
+    color: '#8A8D91',
   },
 });

@@ -1,6 +1,8 @@
 import { classifyFindQuery, findPeople, type FindPeopleHit } from '@/lib/find-people';
 import { useEffect, useState } from 'react';
 
+const FIND_DEBOUNCE_MS = 400;
+
 export function useFindPeople(query: string, limit = 24) {
   const [hits, setHits] = useState<FindPeopleHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -27,7 +29,7 @@ export function useFindPeople(query: string, limit = 24) {
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 350);
+    }, FIND_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;

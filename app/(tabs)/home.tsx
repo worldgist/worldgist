@@ -12,22 +12,26 @@ import {
   rememberFeedSearch,
 } from '@/constants/feed-search';
 import { STATUS_FEATURES_ENABLED } from '@/constants/features';
-import { NEWS, type NewsPost } from '@/constants/news';
+import type { NewsPost } from '@/constants/news';
 import { useAuth } from '@/context/auth-context';
 import { useEngagement } from '@/context/engagement-context';
+import {
+  FEED_VIDEO_VIEWABILITY,
+  FeedVideoProvider,
+  useFeedVideo,
+} from '@/context/feed-video-context';
 import { useStatus } from '@/context/status-context';
-import { getHomeFeed } from '@/lib/api';
-import type { FeedCursor } from '@/lib/feed-cache';
+import { useHomeFeed } from '@/hooks/use-home-feed';
 import { openAccount } from '@/lib/open-account';
 import { sessionUserId } from '@/lib/session';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { invalidateFeedCaches } from '@/lib/upstash-cache';
+import { FlashList, type ListRenderItem } from '@shopify/flash-list';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -36,21 +40,26 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-export default function HomeScreen() {
+function feedItemType(item: NewsPost) {
+  const media = item.kind === 'repost' && item.repostOf ? item.repostOf : item;
+  if (media.video) return 'video';
+  if (media.image) return 'image';
+  if (media.poll || media.event) return 'rich';
+  return 'text';
+}
+
+function HomeFeedList() {
   const { user } = useAuth();
   const { createdPosts } = useEngagement();
   const { reload: reloadStories } = useStatus();
+  const feedVideo = useFeedVideo();
   const [tab] = useState<FeedTab>('for-you');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState(getRecentFeedSearches);
-  const [items, setItems] = useState<NewsPost[]>([]);
-  const [cursor, setCursor] = useState<FeedCursor>(null);
-  const [hasMore, setHasMore] = useState(true);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const { items, loading, hydrating, loadingMore, hasMore, error, refresh, loadMore } = useHomeFeed(tab);
 
   const feed = useMemo(() => {
     const seen = new Set<string>();
@@ -63,59 +72,13 @@ export default function HomeScreen() {
     return merged;
   }, [createdPosts, items]);
 
-  const loadPage = useCallback(
-    async (
-      mode: 'replace' | 'append',
-      nextCursor: FeedCursor = null,
-      options?: { bypassCache?: boolean },
-    ) => {
-      if (!isSupabaseConfigured) {
-        setItems([...NEWS]);
-        setCursor(null);
-        setHasMore(false);
-        setLoading(false);
-        setLoadingMore(false);
-        setError(null);
-        return;
-      }
-
-      if (mode === 'replace') setError(null);
-      const result = await getHomeFeed(tab, nextCursor, undefined, options);
-      if (result.status !== 'success' || !result.data) {
-        if (mode === 'replace') {
-          setItems([...NEWS]);
-          setError(result.error?.message ?? null);
-        }
-        setHasMore(false);
-        return;
-      }
-
-      const page = result.data;
-      setItems((current) => (mode === 'append' ? [...current, ...page.items] : page.items));
-      setCursor(page.nextCursor);
-      setHasMore(page.hasMore && page.items.length > 0);
-    },
-    [tab],
-  );
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    void loadPage('replace').finally(() => {
-      if (alive) setLoading(false);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [loadPage, user?.id]);
-
   useFocusEffect(
     useCallback(() => {
       setRecent(getRecentFeedSearches());
     }, []),
   );
 
-  async function onRefresh() {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       if (isSupabaseConfigured) {
@@ -123,24 +86,78 @@ export default function HomeScreen() {
         if (viewerId) await invalidateFeedCaches(viewerId);
       }
       await Promise.all([
-        loadPage('replace', null, { bypassCache: true }),
+        refresh({ bypassCache: true }),
         STATUS_FEATURES_ENABLED ? reloadStories() : Promise.resolve(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }
+  }, [refresh, reloadStories, user?.id]);
 
-  async function onEndReached() {
-    if (!hasMore || loading || loadingMore || refreshing || !cursor) return;
-    setLoadingMore(true);
-    await loadPage('append', cursor);
-    setLoadingMore(false);
-  }
-
-  function openPost(id: string) {
+  const openPost = useCallback((id: string) => {
     router.push({ pathname: '/news/[id]', params: { id } });
-  }
+  }, []);
+
+  const renderItem = useCallback<ListRenderItem<NewsPost>>(
+    ({ item }) => <HomePostCard post={item} onPress={() => openPost(item.id)} />,
+    [openPost],
+  );
+
+  const keyExtractor = useCallback((item: NewsPost) => item.id, []);
+
+  const onEndReached = useCallback(() => {
+    if (!hasMore || loading || loadingMore || refreshing || hydrating) return;
+    void loadMore();
+  }, [hasMore, hydrating, loadMore, loading, loadingMore, refreshing]);
+
+  const viewabilityConfig = useRef(FEED_VIDEO_VIEWABILITY).current;
+  const onViewableItemsChanged = feedVideo?.onViewableItemsChanged;
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        <HomeCompose />
+        <HomeStories />
+        {hydrating && feed.length > 0 ? (
+          <View style={styles.hydrateBar} accessibilityLabel="Updating feed">
+            <ActivityIndicator size="small" color={AuthColors.primary} />
+            <Text style={styles.hydrateText}>Updating…</Text>
+          </View>
+        ) : null}
+        {error ? (
+          <Pressable style={styles.errorBanner} onPress={() => void onRefresh()}>
+            <Text style={styles.errorText}>{error} · Tap to retry</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    ),
+    [error, feed.length, hydrating, onRefresh],
+  );
+
+  const listEmpty = useMemo(
+    () =>
+      loading ? (
+        <FeedSkeleton />
+      ) : (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>Welcome home</Text>
+          <Text style={styles.emptySub}>Share an update or add friends to fill your feed.</Text>
+        </View>
+      ),
+    [loading],
+  );
+
+  const listFooter = useMemo(
+    () =>
+      loadingMore ? (
+        <View style={styles.footer}>
+          <ActivityIndicator color={AuthColors.primary} />
+        </View>
+      ) : (
+        <View style={styles.footerSpacer} />
+      ),
+    [loadingMore],
+  );
 
   function submitSearch(value: string) {
     const next = value.trim();
@@ -161,7 +178,7 @@ export default function HomeScreen() {
           onChangeQuery={setQuery}
           onSubmit={submitSearch}
           onOpenPost={openPost}
-          onOpenUser={(id) => openAccount(id)}
+          onOpenUser={(id, account) => openAccount(id, account)}
           onOpenHashtag={(tag) => {
             const value = tag.startsWith('#') ? tag : `#${tag}`;
             setQuery(value);
@@ -181,40 +198,14 @@ export default function HomeScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar style="dark" />
       <HomeHeader searching={false} onToggleSearch={() => setSearching(true)} />
-      <FlatList
+      <FlashList
         data={feed}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <HomePostCard post={item} onPress={() => openPost(item.id)} />}
-        ListHeaderComponent={
-          <View>
-            <HomeCompose />
-            <HomeStories />
-            {error ? (
-              <Pressable style={styles.errorBanner} onPress={() => void onRefresh()}>
-                <Text style={styles.errorText}>{error} · Tap to retry</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        }
-        ListEmptyComponent={
-          loading ? (
-            <FeedSkeleton />
-          ) : (
-            <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>Welcome home</Text>
-              <Text style={styles.emptySub}>Share an update or add friends to fill your feed.</Text>
-            </View>
-          )
-        }
-        ListFooterComponent={
-          loadingMore ? (
-            <View style={styles.footer}>
-              <ActivityIndicator color={AuthColors.primary} />
-            </View>
-          ) : (
-            <View style={styles.footerSpacer} />
-          )
-        }
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        getItemType={feedItemType}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty}
+        ListFooterComponent={listFooter}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -224,17 +215,23 @@ export default function HomeScreen() {
             progressBackgroundColor={AuthColors.white}
           />
         }
-        onEndReached={() => void onEndReached()}
+        onEndReached={onEndReached}
         onEndReachedThreshold={FEED_LIST.onEndReachedThreshold}
-        initialNumToRender={FEED_LIST.initialNumToRender}
-        maxToRenderPerBatch={FEED_LIST.maxToRenderPerBatch}
-        windowSize={FEED_LIST.windowSize}
-        updateCellsBatchingPeriod={FEED_LIST.updateCellsBatchingPeriod}
-        removeClippedSubviews
+        drawDistance={FEED_LIST.drawDistance}
+        viewabilityConfig={viewabilityConfig}
+        onViewableItemsChanged={onViewableItemsChanged}
         contentContainerStyle={feed.length ? undefined : styles.flexGrow}
         style={styles.list}
       />
     </SafeAreaView>
+  );
+}
+
+export default function HomeScreen() {
+  return (
+    <FeedVideoProvider>
+      <HomeFeedList />
+    </FeedVideoProvider>
   );
 }
 
@@ -265,6 +262,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
     textAlign: 'center',
+    color: AuthColors.lightMuted,
+  },
+  hydrateBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    backgroundColor: AuthColors.white,
+  },
+  hydrateText: {
+    fontSize: 12,
+    fontWeight: '600',
     color: AuthColors.lightMuted,
   },
   errorBanner: {

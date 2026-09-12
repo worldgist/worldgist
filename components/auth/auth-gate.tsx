@@ -1,9 +1,7 @@
-import { AuthColors } from '@/constants/auth';
 import { useAuth } from '@/context/auth-context';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useRouter, useSegments } from 'expo-router';
 import { useEffect, type ReactNode } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 /** Auth screens that signed-in users can still visit (onboarding / recovery). */
 const AUTH_STAY_WHEN_SIGNED_IN = new Set([
@@ -21,14 +19,10 @@ function isPublicRoute(segments: readonly string[]) {
   return false;
 }
 
-function BootScreen() {
-  return (
-    <View style={styles.boot} accessibilityLabel="Loading Worldgist">
-      <ActivityIndicator size="large" color={AuthColors.primary} />
-    </View>
-  );
-}
-
+/**
+ * Show the app shell immediately. Redirects run in the background.
+ * Cached feed / inbox / profile fill the UI while network refreshes.
+ */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { session, ready } = useAuth();
   const segments = useSegments();
@@ -58,17 +52,5 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   }, [guestBlocked, ready, router, signedInOnAuthEntry]);
 
-  if (!ready && isSupabaseConfigured) return <BootScreen />;
-  if (guestBlocked || signedInOnAuthEntry) return <BootScreen />;
-
   return children;
 }
-
-const styles = StyleSheet.create({
-  boot: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: AuthColors.white,
-  },
-});

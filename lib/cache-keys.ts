@@ -1,5 +1,6 @@
 export const CACHE_TTL_MS = {
-  feed: 10_000,
+  /** Local disk feed can stay paint-worthy for a while; network always revalidates. */
+  feed: 30 * 60_000,
   post: 45_000,
   profile: 5 * 60_000,
   notifications: 10_000,

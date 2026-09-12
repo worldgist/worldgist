@@ -8,11 +8,7 @@ export const LIVE_FEED_PAGE_SIZE = 12;
 export const FEED_CACHE_TTL_MS = 10_000;
 
 export const FEED_LIST = {
-  estimatedItemSize: 220,
-  initialNumToRender: 6,
-  maxToRenderPerBatch: 6,
-  windowSize: 7,
-  updateCellsBatchingPeriod: 50,
-  onEndReachedThreshold: 0.4,
+  /** FlashList: how far ahead (dp) to keep recycled cells warm. */
   drawDistance: 480,
+  onEndReachedThreshold: 0.4,
 } as const;

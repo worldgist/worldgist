@@ -87,9 +87,11 @@ function base64ToBytes(base64: string) {
 
 /** Read local or remote file bytes. Prefer FileSystem on device — fetch fails for many Android URIs. */
 export async function readFileBuffer(uri: string) {
-  if (/^https?:\/\//i.test(uri)) {
+  if (/^https?:\/\//i.test(uri) || uri.startsWith('blob:') || uri.startsWith('data:')) {
     const response = await fetch(uri);
-    if (!response.ok) throw new Error('Could not read that file.');
+    if (!response.ok && !uri.startsWith('blob:') && !uri.startsWith('data:')) {
+      throw new Error('Could not read that file.');
+    }
     return new Uint8Array(await response.arrayBuffer());
   }
 

@@ -7,6 +7,7 @@ import { AuthColors } from '@/constants/auth';
 import { type NewsPost } from '@/constants/news';
 import { postShareMessage, useEngagement } from '@/context/engagement-context';
 import { useFeedActions } from '@/context/feed-context';
+import { accountPreviewFromPost } from '@/lib/author-lite';
 import { openAccount } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
 import { Ionicons } from '@expo/vector-icons';
@@ -109,7 +110,7 @@ function NewsCardInner({ post, onPress, readMore }: NewsCardProps) {
         </View>
       ) : null}
       <View style={styles.header}>
-        <Pressable onPress={() => openAccount(original.authorId)} style={styles.author}>
+        <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} style={styles.author}>
           <Avatar
             initials={original.initials}
             color={original.color}

@@ -22,6 +22,7 @@ export type PostCardJson = {
     id?: string;
     name?: string;
     handle?: string;
+    username?: string | null;
     initials?: string;
     color?: string;
     verified?: boolean;
@@ -59,20 +60,30 @@ function isVideoKind(kind?: string | null) {
   return kind?.toLowerCase() === 'video';
 }
 
-function resolveVideoUrl(item: NonNullable<PostCardJson['media']>[number]) {
-  const direct = item.url?.trim();
-  if (direct) return direct;
-  const hls = item.hls_url?.trim();
-  if (hls) return hls;
+function resolveVideoUrl(
+  item: NonNullable<PostCardJson['media']>[number],
+  quality: 'feed' | 'full' = 'feed',
+) {
   const variants = Array.isArray(item.variants) ? item.variants : [];
-  for (const variant of variants) {
-    const record = variant as { name?: string; url?: string };
-    const url = record.url?.trim();
-    if (url && (record.name === 'original' || record.name === '720p' || record.name === '360p')) {
-      return url;
+  const byName = (name: string) => {
+    for (const variant of variants) {
+      const record = variant as { name?: string; url?: string };
+      const url = record.url?.trim();
+      if (url && record.name === name) return url;
     }
+    return undefined;
+  };
+
+  const hls = item.hls_url?.trim();
+  const v360 = byName('360p');
+  const v720 = byName('720p');
+  const original = byName('original') || item.url?.trim();
+
+  if (quality === 'feed') {
+    // Prefer adaptive / smaller renditions for the home feed.
+    return hls || v360 || v720 || original || undefined;
   }
-  return undefined;
+  return hls || v720 || original || v360 || undefined;
 }
 
 export function mapPostCard(card: PostCardJson, viewerId?: string | null): NewsPost {
@@ -80,8 +91,15 @@ export function mapPostCard(card: PostCardJson, viewerId?: string | null): NewsP
   const media = [...(card.media ?? [])].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
   const imageItem = media.find((item) => item.kind === 'image' && (item.preview_url || item.thumb_url || item.url));
   const videoItem = media.find((item) => isVideoKind(item.kind) && resolveVideoUrl(item));
+  const imageFull = imageItem?.url || undefined;
+  const imageThumb =
+    imageItem?.thumb_url || imageItem?.preview_url || imageItem?.url || videoItem?.poster_url || undefined;
   const image =
-    imageItem?.preview_url || imageItem?.thumb_url || imageItem?.url || videoItem?.poster_url || undefined;
+    imageItem?.preview_url ||
+    imageItem?.thumb_url ||
+    imageItem?.url ||
+    videoItem?.poster_url ||
+    undefined;
   const video = videoItem ? resolveVideoUrl(videoItem) : undefined;
   const name = card.author?.name?.trim() || 'Worldgist user';
   const authorId = viewerId && card.author?.id === viewerId ? 'me' : (card.author?.id ?? 'worldgist');
@@ -103,6 +121,8 @@ export function mapPostCard(card: PostCardJson, viewerId?: string | null): NewsP
     summary: rest && rest !== headline ? rest : '',
     body,
     image,
+    imageThumb,
+    imageFull,
     video,
     videoPoster: videoItem?.poster_url || undefined,
     location: card.location ?? undefined,
@@ -136,6 +156,7 @@ export function commentFromPost(post: NewsPost, threadPostId?: string) {
     id: post.id,
     postId: rootId,
     parentId: nestedUnderComment ? replyTo : undefined,
+    authorId: post.authorId,
     name: post.source,
     handle: post.handle,
     initials: post.initials,
@@ -143,6 +164,8 @@ export function commentFromPost(post: NewsPost, threadPostId?: string) {
     text: post.body,
     time: post.time,
     likes: post.likes,
+    avatarUri: post.avatarUri,
+    verified: post.verified,
     mentions: post.mentions,
     attachment: post.video
       ? { type: 'video' as const, uri: post.video }

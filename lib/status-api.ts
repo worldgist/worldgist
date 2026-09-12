@@ -3,6 +3,7 @@ import { MY_STATUS } from '@/constants/chats';
 import { logError } from '@/lib/log';
 import { uploadStatusMedia } from '@/lib/media';
 import { createId, timeAgo } from '@/lib/post-id';
+import { AUTHOR_LITE_COLUMNS } from '@/lib/author-lite';
 import { initialsFromName } from '@/lib/profile-format';
 import { requireSession } from '@/lib/session';
 import { isBrokenRpc, isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -135,7 +136,7 @@ async function listStatusFeedFromTable(viewerId: string): Promise<StatusFeed> {
   const { data: profiles } = authorIds.length
     ? await supabase
         .from('profiles')
-        .select('id, username, display_name, full_name, avatar_url, verified')
+        .select(AUTHOR_LITE_COLUMNS)
         .in('id', authorIds)
     : { data: [] as Record<string, unknown>[] };
   const profileById = new Map((profiles ?? []).map((row) => [String(row.id), row]));
@@ -360,7 +361,7 @@ async function fetchStatusViewersFromTable(authorId: string, statusId?: string |
 
   const { data: profiles } = await supabase
     .from('profiles')
-    .select('id, username, display_name, full_name, avatar_url, verified')
+    .select(AUTHOR_LITE_COLUMNS)
     .in('id', viewerIds);
 
   const profileById = new Map((profiles ?? []).map((row) => [String(row.id), row]));

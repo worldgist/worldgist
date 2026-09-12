@@ -13,7 +13,8 @@
  *   transcode  — 360p / 720p compressed MP4
  *   hls        — ABR playlist for streaming
  *
- * Playback uses the original object until HLS / renditions land.
+ * Playback prefers HLS / 360p when present; otherwise the original until workers finish.
+ * Feed clients only mount one visible player and show posters for the rest.
  * `claim_media_jobs` / `complete_media_job` are the worker contract.
  */
 export { MEDIA_BUCKET, VIDEO_RENDITIONS } from '@/lib/media/constants';

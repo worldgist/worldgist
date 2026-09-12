@@ -186,12 +186,13 @@ async function legacySearchPosts(query: string, limit: number): Promise<NewsPost
   const needle = searchToken(query);
   if (needle.length < 2) return [];
   const { data: sessionData } = await supabase.auth.getUser();
+  // Prefix / contained token via textSearch when available — avoid leading-wildcard body scans.
   const { data, error } = await supabase
     .from('posts')
     .select('id')
     .is('deleted_at', null)
     .in('kind', ['post', 'quote'])
-    .ilike('body', `%${needle}%`)
+    .textSearch('search_vector', needle, { type: 'websearch', config: 'english' })
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) {
@@ -216,7 +217,7 @@ async function legacySearchUsers(query: string, limit: number): Promise<PublicAc
     .select(
       'id, username, display_name, full_name, bio, avatar_url, verified, followers_count',
     )
-    .or(`username.ilike.${needle}%,display_name.ilike.%${needle}%,full_name.ilike.%${needle}%`)
+    .or(`username.ilike.${needle}%,display_name.ilike.${needle}%,full_name.ilike.${needle}%`)
     .limit(limit);
   if (error) {
     logError('database', error, { action: 'search_users_fallback' });
@@ -372,7 +373,7 @@ export class PostgresSearchProvider implements SearchProvider {
     const query = input.query.trim();
     const limit = input.limit ?? 8;
     const empty = emptySearchPage(query, this.backend);
-    if (!isSupabaseConfigured || query.length < 1) return empty;
+    if (!isSupabaseConfigured || query.length < 2) return empty;
 
     const combined = await this.searchAllRpc(query, limit, input.kinds);
     if (combined) return combined;

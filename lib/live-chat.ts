@@ -2,14 +2,20 @@ import type { PublicAccount } from '@/constants/accounts';
 import type { ChatItem, ChatMessage } from '@/constants/chats';
 import { syncConversationIndex, rememberConversationForPeer } from '@/lib/conversation-index';
 import { decodeFileMessageBody, encodeVoiceMessageBody, uploadChatMedia } from '@/lib/chat-media';
+import { MESSAGE_PAGE_SIZE } from '@/lib/chat-messages-cache';
 import { logError } from '@/lib/log';
 import { formatLastSeen } from '@/lib/last-seen';
 import { createId, timeAgo } from '@/lib/post-id';
+import { AUTHOR_LITE_COLUMNS } from '@/lib/author-lite';
 import { initialsFromName } from '@/lib/profile-format';
 import { dbMessageToChat } from '@/lib/realtime';
+import { insertLiveMessage } from '@/lib/send-live-message';
 import { requireSession } from '@/lib/session';
 import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { utf8ToBase64, stripNullBytes, validateMessageBody } from '@/lib/validate';
+
+export type { InsertedLiveMessage } from '@/lib/send-live-message';
+export { insertLiveMessage } from '@/lib/send-live-message';
+export { MESSAGE_PAGE_SIZE };
 
 function isNotConversationMember(error: { message?: string } | null | unknown) {
   const message =
@@ -20,6 +26,10 @@ function isNotConversationMember(error: { message?: string } | null | unknown) {
         : '';
   return /not a member of this conversation/i.test(message);
 }
+
+/** In-memory coalesce so rapid inbound messages don't spam mark_conversation_read. */
+const lastReadPointer = new Map<string, { messageId: string | null; at: number }>();
+
 type ConversationPeer = {
   id?: string;
   name?: string;
@@ -126,7 +136,7 @@ async function fetchConversationsFallback(viewerId: string): Promise<ChatItem[]>
   const { data: profiles } = peerIds.length
     ? await supabase
         .from('profiles')
-        .select('id, username, display_name, full_name, avatar_url, verified')
+        .select(AUTHOR_LITE_COLUMNS)
         .in('id', peerIds)
     : { data: [] as { id: string; username: string | null; display_name: string | null; full_name: string | null; avatar_url: string | null; verified: boolean | null }[] };
 
@@ -214,16 +224,41 @@ export async function startDirectConversation(userId: string) {
   return id;
 }
 
-export async function markConversationRead(conversationId: string) {
+export async function markConversationRead(
+  conversationId: string,
+  lastReadMessageId?: string | null,
+) {
   if (!isSupabaseConfigured) return;
-  const { error } = await supabase.rpc('mark_conversation_read', { p_conversation_id: conversationId });
+
+  // Coalesce: one conversation-level pointer update covers many messages.
+  const previous = lastReadPointer.get(conversationId);
+  if (
+    previous &&
+    previous.messageId &&
+    lastReadMessageId &&
+    previous.messageId === lastReadMessageId &&
+    Date.now() - previous.at < 2500
+  ) {
+    return;
+  }
+  lastReadPointer.set(conversationId, {
+    messageId: lastReadMessageId ?? previous?.messageId ?? null,
+    at: Date.now(),
+  });
+
+  const { error } = await supabase.rpc('mark_conversation_read', {
+    p_conversation_id: conversationId,
+    p_last_read_message_id: lastReadMessageId ?? null,
+  });
   if (!error) return;
   if (isMissingRpc(error) || isNotConversationMember(error)) {
     if (isMissingRpc(error)) {
       const viewerId = await requireSession();
       await supabase
         .from('conversation_members')
-        .update({ last_read_at: new Date().toISOString() })
+        .update({
+          last_read_at: new Date().toISOString(),
+        })
         .eq('conversation_id', conversationId)
         .eq('user_id', viewerId);
     }
@@ -245,39 +280,6 @@ export async function markAllConversationsRead() {
     .from('conversation_members')
     .update({ last_read_at: new Date().toISOString() })
     .eq('user_id', viewerId);
-}
-
-export async function insertLiveMessage(input: {
-  id?: string;
-  conversationId: string;
-  senderId?: string;
-  body: string;
-  mediaUrl?: string;
-  mediaKind?: 'image' | 'video' | 'audio' | 'file';
-  replyToId?: string;
-}) {
-  if (!isSupabaseConfigured) return null;
-  await requireSession();
-  const id = input.id ?? createId();
-  const body = validateMessageBody(input.body);
-  const mediaUrl = input.mediaUrl ? stripNullBytes(input.mediaUrl).slice(0, 2000) : null;
-  const rpcArgs: Record<string, string | null> = {
-    p_conversation_id: input.conversationId,
-    p_body_b64: utf8ToBase64(body),
-    p_media_url: mediaUrl,
-    p_media_kind: input.mediaKind ?? null,
-    p_id: id,
-  };
-  if (input.replyToId) {
-    rpcArgs.p_reply_to_id = input.replyToId;
-  }
-  const { data, error } = await supabase.rpc('send_own_message', rpcArgs);
-  if (error) {
-    logError('api', error, { action: 'send_message' });
-    throw error;
-  }
-  const sentId = (data as { id?: string } | null)?.id;
-  return sentId || id;
 }
 
 export async function deleteLiveMessage(messageId: string, forEveryone = false) {
@@ -313,6 +315,7 @@ export async function sendVoiceNote(input: {
   });
   await insertLiveMessage({
     id: messageId,
+    clientMessageId: messageId,
     conversationId: input.conversationId,
     body: encodeVoiceMessageBody({
       duration: input.duration,
@@ -324,22 +327,50 @@ export async function sendVoiceNote(input: {
   return { id: messageId, url: uploaded.url, mime: uploaded.mime, bytes: uploaded.bytes };
 }
 
-export async function fetchLiveMessages(conversationId: string, myId: string): Promise<ChatMessage[]> {
-  if (!isSupabaseConfigured) return [];
+export type MessagePage = {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+};
+
+export async function fetchLiveMessagesPage(
+  conversationId: string,
+  myId: string,
+  cursor?: string | null,
+  limit = MESSAGE_PAGE_SIZE,
+): Promise<MessagePage> {
+  if (!isSupabaseConfigured) return { messages: [], nextCursor: null };
+  const { startTimer } = await import('@/lib/metrics');
+  const done = startTimer();
   const { data, error } = await supabase.rpc('list_messages', {
     p_conversation_id: conversationId,
-    p_limit: 50,
+    p_cursor: cursor ?? null,
+    p_limit: Math.min(Math.max(limit, 1), 50),
   });
   if (error || !data) {
+    done('db.latency', { rpc: 'list_messages', error: '1' });
     if (error && !isNotConversationMember(error)) {
       logError('api', error, { action: 'list_messages' });
     }
-    return [];
+    return { messages: [], nextCursor: null };
   }
-  const rows = ((data as { data?: Record<string, unknown>[] }).data ?? []).reverse();
-  return rows
+  done('db.latency', { rpc: 'list_messages' });
+  done('api.latency', { action: 'list_messages' });
+  const payload = data as { data?: Record<string, unknown>[]; nextCursor?: string | null };
+  // RPC returns newest-first; reverse to chronological for the chat thread.
+  const rows = (payload.data ?? []).slice().reverse();
+  const messages = rows
     .map((row) => dbMessageToChat(row, myId))
     .filter((item): item is ChatMessage => Boolean(item));
+  return {
+    messages,
+    nextCursor: typeof payload.nextCursor === 'string' && payload.nextCursor ? payload.nextCursor : null,
+  };
+}
+
+/** Newest page only (for callers that don't need pagination). */
+export async function fetchLiveMessages(conversationId: string, myId: string): Promise<ChatMessage[]> {
+  const page = await fetchLiveMessagesPage(conversationId, myId);
+  return page.messages;
 }
 
 export type ConversationMediaItem = {

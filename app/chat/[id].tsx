@@ -19,7 +19,13 @@ import { useAppSettings, type DisappearAfter } from '@/context/app-settings-cont
 import { useContactEdit } from '@/context/contact-edit-context';
 import { useRealtime, usePeerPresence } from '@/context/realtime-context';
 import { useConversationRealtime } from '@/hooks/use-realtime-channels';
-import { encodeFileMessageBody, encodeVoiceMessageBody, uploadChatMedia, type ChatMediaKind } from '@/lib/chat-media';
+import { useOutgoingQueueEvents } from '@/hooks/use-outgoing-message-queue';
+import { encodeFileMessageBody, encodeVoiceMessageBody, type ChatMediaKind } from '@/lib/chat-media';
+import {
+  mergeChatMessages,
+  sortChatMessagesChronologically,
+  upsertChatMessage,
+} from '@/lib/chat-message-merge';
 import {
   applyDisappearExpiry,
   chatDisappearLabel,
@@ -31,7 +37,14 @@ import { isTextDocument, readTextDocument } from '@/lib/file-kind';
 import { toSafeUserMessage } from '@/lib/errors';
 import { logError } from '@/lib/log';
 import { SEED_CALL_IDS, callToMessage } from '@/lib/call-format';
-import { fetchConversationPeerAccount, fetchLiveMessages, insertLiveMessage, deleteLiveMessage, markConversationRead, startDirectConversation } from '@/lib/live-chat';
+import { fetchConversationPeerAccount, fetchLiveMessagesPage, deleteLiveMessage, markConversationRead, startDirectConversation } from '@/lib/live-chat';
+import {
+  cancelOutgoingMessage,
+  enqueueOutgoingMessage,
+  ensureOutgoingQueueLoaded,
+  peekOutgoingForConversation,
+  type OutgoingQueueEvent,
+} from '@/lib/outgoing-message-queue';
 import {
   markMessageSent,
   markMessagesDelivered,
@@ -39,7 +52,7 @@ import {
 } from '@/lib/message-status';
 import { lastSeenLine } from '@/lib/last-seen';
 import { canSeeLastSeen } from '@/lib/privacy';
-import { getCachedMessages, setCachedMessages } from '@/lib/chat-messages-cache';
+import { getCachedMessages, readCachedMessages, setCachedMessages } from '@/lib/chat-messages-cache';
 import {
   accountFromChatItem,
   getChatThreadSnapshot,
@@ -49,7 +62,7 @@ import {
   routeParamId,
 } from '@/lib/open-account';
 import { pickDocuments, pickFromLibrary } from '@/lib/pick-media';
-import { createId, isLivePostId, isLocalMediaUri } from '@/lib/post-id';
+import { createId, isLivePostId } from '@/lib/post-id';
 import { startCall } from '@/lib/start-call';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -57,10 +70,13 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   Alert,
+  ActivityIndicator,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -208,6 +224,9 @@ export default function ChatThreadScreen() {
   const [isTyping, setIsTyping] = useState(false);
   const [lastSeen, setLastSeen] = useState(chat?.lastSeen ?? 'recently');
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMoreOlder, setHasMoreOlder] = useState(true);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const replyIndex = useRef(0);
   const typingStartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -216,6 +235,11 @@ export default function ChatThreadScreen() {
   const openingInfoRef = useRef(false);
   const sendReadRef = useRef<() => void>(() => {});
   const sendDeliveredRef = useRef<(ids: string[]) => void>(() => {});
+  const stickToBottomRef = useRef(true);
+  const scrollYRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const pendingPrependRef = useRef(false);
+  const loadingOlderRef = useRef(false);
 
   useEffect(() => {
     if (routeConversationId) {
@@ -237,6 +261,22 @@ export default function ChatThreadScreen() {
     if (!conversationId || !messages.length) return;
     setCachedMessages(conversationId, messages);
   }, [conversationId, messages]);
+
+  // Cold start: hydrate transcript from disk while network catch-up runs.
+  useEffect(() => {
+    if (!conversationId) return;
+    let alive = true;
+    void readCachedMessages(conversationId).then((disk) => {
+      if (!alive || !disk.length) return;
+      setMessages((current) => {
+        if (current.length) return mergeChatMessages(current, disk);
+        return sortChatMessagesChronologically(disk);
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [conversationId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -273,6 +313,9 @@ export default function ChatThreadScreen() {
       setIsTyping(false);
       setReplyingTo(null);
       setLastSeen(chat?.lastSeen ?? 'recently');
+      setOlderCursor(null);
+      setHasMoreOlder(true);
+      stickToBottomRef.current = true;
       return;
     }
     setMessages((current) => {
@@ -299,6 +342,7 @@ export default function ChatThreadScreen() {
     if (!conversationId) return;
     markRead(conversationId);
     if (liveId) {
+      // One conversation-level pointer write — covers all older unread messages.
       void markConversationRead(conversationId).then(() => sendReadRef.current());
     }
   }, [conversationGone, conversationId, id, liveId, markRead]);
@@ -358,42 +402,207 @@ export default function ChatThreadScreen() {
       return;
     }
     const timed = applyDisappearExpiry([incoming], disappearingRef.current)[0] ?? incoming;
-    setMessages((current) => {
-      if (current.some((item) => item.id === timed.id)) return current;
-      return [...current, timed];
-    });
+    setMessages((current) => upsertChatMessage(current, timed));
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
     if (id && conversationId && !incoming.fromMe) {
-      void markConversationRead(conversationId).then(() => sendReadRef.current());
+      void markConversationRead(conversationId, incoming.id).then(() => sendReadRef.current());
       sendDeliveredRef.current?.([incoming.id]);
     }
   }, [conversationId, id]);
 
-  const { peerTyping, sendTyping, sendRead, sendDelivered, live: liveChat } = useConversationRealtime(
-    conversationId ?? undefined,
-    { onMessage: onLiveMessage, onPeerRead, onPeerDelivered, onMessageDeleted },
+  const catchUpMessages = useCallback(() => {
+    if (!conversationId || !user?.id) return;
+    // Newest page only — merge by id / clientMessageId; keep already-loaded older history.
+    void fetchLiveMessagesPage(conversationId, user.id).then((page) => {
+      if (!page.messages.length) return;
+      const timed = applyDisappearExpiry(page.messages, disappearingRef.current);
+      setMessages((current) => sortChatMessagesChronologically(mergeChatMessages(current, timed)));
+      // Only refresh the "load older" cursor when we have not walked history yet.
+      setOlderCursor((current) => current ?? page.nextCursor);
+      if (!page.nextCursor) setHasMoreOlder(false);
+    });
+  }, [conversationId, user?.id]);
+
+  const loadOlderMessages = useCallback(() => {
+    if (!conversationId || !user?.id || !olderCursor || !hasMoreOlder) return;
+    if (loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    pendingPrependRef.current = true;
+    void fetchLiveMessagesPage(conversationId, user.id, olderCursor)
+      .then((page) => {
+        const timed = applyDisappearExpiry(page.messages, disappearingRef.current);
+        setMessages((current) => {
+          const merged = mergeChatMessages(current, timed);
+          return merged.length === current.length
+            ? current
+            : sortChatMessagesChronologically(merged);
+        });
+        setOlderCursor(page.nextCursor);
+        setHasMoreOlder(Boolean(page.nextCursor));
+        if (!timed.length) {
+          pendingPrependRef.current = false;
+        }
+      })
+      .catch((error) => {
+        pendingPrependRef.current = false;
+        logError('api', error, { action: 'list_messages_older' });
+      })
+      .finally(() => {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      });
+  }, [conversationId, hasMoreOlder, olderCursor, user?.id]);
+
+  const onThreadScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      scrollYRef.current = contentOffset.y;
+      const fromBottom = contentSize.height - layoutMeasurement.height - contentOffset.y;
+      stickToBottomRef.current = fromBottom < 100;
+      if (contentOffset.y < 72) loadOlderMessages();
+    },
+    [loadOlderMessages],
   );
-  sendReadRef.current = sendRead;
-  sendDeliveredRef.current = sendDelivered;
-  const { online: peerOnline, lastSeenAt: peerLastSeenAt } = usePeerPresence(peerUserId);
+
+  const onThreadContentSizeChange = useCallback((_w: number, height: number) => {
+    const prev = contentHeightRef.current;
+    contentHeightRef.current = height;
+    if (pendingPrependRef.current && prev > 0) {
+      const delta = height - prev;
+      pendingPrependRef.current = false;
+      if (delta > 0) {
+        listRef.current?.scrollToOffset({ offset: scrollYRef.current + delta, animated: false });
+      }
+      return;
+    }
+    if (stickToBottomRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
+  const [chatFocused, setChatFocused] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      setChatFocused(true);
+      if (liveId && conversationId) setActiveConversationId(conversationId);
+      return () => {
+        setChatFocused(false);
+        setActiveConversationId(null);
+      };
+    }, [conversationId, liveId, setActiveConversationId]),
+  );
+
+  const {
+    peerTyping,
+    sendTyping,
+    sendRead,
+    sendDelivered,
+    broadcastMessage,
+    live: liveChat,
+  } = useConversationRealtime(conversationId ?? undefined, {
+    onMessage: onLiveMessage,
+    onPeerRead,
+    onPeerDelivered,
+    onMessageDeleted,
+    onReady: catchUpMessages,
+    enabled: chatFocused,
+  });
+  const broadcastMessageRef = useRef(broadcastMessage);
+  broadcastMessageRef.current = broadcastMessage;
+
+  const onOutgoingQueueEvent = useCallback(
+    (event: OutgoingQueueEvent) => {
+      if (event.type === 'patch') {
+        setMessages((current) =>
+          current.map((item) =>
+            item.clientMessageId === event.clientMessageId || item.id === event.clientMessageId
+              ? { ...item, ...event.patch }
+              : item,
+          ),
+        );
+        return;
+      }
+      if (event.type === 'sent') {
+        setMessages((current) =>
+          markMessageSent(current, event.clientMessageId, {
+            id: event.message.id,
+            clientMessageId: event.message.clientMessageId,
+            seq: event.message.seq,
+            createdAt: event.message.createdAt,
+            uri: event.message.uri,
+          }),
+        );
+        broadcastMessageRef.current(event.message);
+        return;
+      }
+      if (event.type === 'failed') {
+        setMessages((current) =>
+          current.filter(
+            (item) =>
+              item.clientMessageId !== event.clientMessageId && item.id !== event.clientMessageId,
+          ),
+        );
+        Alert.alert('Message', toSafeUserMessage(event.error, 'Could not send that message.'));
+      }
+    },
+    [],
+  );
+  useOutgoingQueueEvents(liveChat ? conversationId ?? undefined : undefined, onOutgoingQueueEvent);
 
   useEffect(() => {
-    if (!liveId || !conversationId) return;
-    setActiveConversationId(conversationId);
-    return () => setActiveConversationId(null);
-  }, [conversationId, liveId, setActiveConversationId]);
+    if (!liveChat || !conversationId) return;
+    let alive = true;
+    void ensureOutgoingQueueLoaded().then(() => {
+      if (!alive) return;
+      const pending = peekOutgoingForConversation(conversationId);
+      if (!pending.length) return;
+      setMessages((current) => sortChatMessagesChronologically(mergeChatMessages(current, pending)));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [conversationId, liveChat]);
+
+  sendReadRef.current = sendRead;
+  sendDeliveredRef.current = sendDelivered;
+  const { online: peerOnline, lastSeenAt: peerLastSeenAt } = usePeerPresence(
+    chatFocused ? peerUserId : undefined,
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!liveChat || !conversationId || !user?.id) return;
+      catchUpMessages();
+    }, [catchUpMessages, conversationId, liveChat, user?.id]),
+  );
 
   useEffect(() => {
     if (!liveId || !conversationId || !user?.id) return;
     let alive = true;
-    void fetchLiveMessages(conversationId, user.id).then((items) => {
-      if (!alive || !items.length) return;
-      const timed = applyDisappearExpiry(items, disappearingRef.current);
+    setOlderCursor(null);
+    setHasMoreOlder(true);
+    stickToBottomRef.current = true;
+    void fetchLiveMessagesPage(conversationId, user.id).then((page) => {
+      if (!alive) return;
+      if (!page.messages.length) {
+        setOlderCursor(null);
+        setHasMoreOlder(false);
+        return;
+      }
+      const timed = applyDisappearExpiry(page.messages, disappearingRef.current);
       setMessages((current) => {
-        const extras = current.filter((item) => item.type === 'call');
-        const have = new Set(timed.map((item) => item.id));
-        return [...timed, ...extras.filter((item) => !have.has(item.id))];
+        const pending = current.filter(
+          (item) => item.status === 'sending' || item.type === 'call',
+        );
+        const queued = peekOutgoingForConversation(conversationId);
+        return sortChatMessagesChronologically(
+          mergeChatMessages(timed, [...pending, ...queued]),
+        );
       });
+      setOlderCursor(page.nextCursor);
+      setHasMoreOlder(Boolean(page.nextCursor));
     });
     void fetchConversationPeerAccount(conversationId, user.id)
       .then((hit) => {
@@ -524,8 +733,10 @@ export default function ChatThreadScreen() {
       Alert.alert('Blocked', `Unblock ${chat?.name ?? 'this account'} to send messages.`);
       return;
     }
+    const clientMessageId = liveChat ? createId() : String(Date.now() + Math.random());
     const outgoing: ChatMessage = {
-      id: liveChat ? createId() : String(Date.now() + Math.random()),
+      id: clientMessageId,
+      clientMessageId,
       fromMe: true,
       time: 'Now',
       createdAt: new Date().toISOString(),
@@ -538,70 +749,50 @@ export default function ChatThreadScreen() {
         : undefined,
       ...partial,
     };
-    setMessages((current) => [...current, outgoing]);
+    setMessages((current) => upsertChatMessage(current, outgoing));
     setDraft('');
     setShowEmoji(false);
     setRecording(false);
     setReplyingTo(null);
+    stickToBottomRef.current = true;
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
     if (liveChat && user?.id && conversationId) {
       sendTyping(false);
-      void (async () => {
-        try {
-          const kind = messageMediaKind(outgoing.type);
-          let mediaUrl = outgoing.uri;
-          if (kind && mediaUrl && isLocalMediaUri(mediaUrl)) {
-            const uploaded = await uploadChatMedia({
-              conversationId,
-              messageId: outgoing.id,
-              uri: mediaUrl,
-              kind,
-              mimeType: outgoing.mimeType,
-              fileName: outgoing.fileName,
-            });
-            mediaUrl = uploaded.url;
-            setMessages((current) =>
-              current.map((item) =>
-                item.id === outgoing.id
-                  ? {
-                      ...item,
-                      uri: uploaded.url,
-                      fileSize: item.fileSize ?? uploaded.bytes,
-                      mimeType: item.mimeType ?? uploaded.mime,
-                    }
-                  : item,
-              ),
-            );
-          }
-          await insertLiveMessage({
-            id: outgoing.id,
-            conversationId,
-            senderId: user.id,
-            body: liveMessageBody({ ...outgoing, uri: mediaUrl }),
-            mediaUrl,
-            mediaKind: kind,
-            replyToId: outgoing.replyTo?.id,
-          });
-          setMessages((current) => markMessageSent(current, outgoing.id));
-        } catch (error) {
-          logError('api', error, { action: 'send_message' });
-          setMessages((current) => current.filter((item) => item.id !== outgoing.id));
-          Alert.alert('Message', toSafeUserMessage(error, 'Could not send that message.'));
-        }
-      })();
+      const kind = messageMediaKind(outgoing.type);
+      void enqueueOutgoingMessage({
+        conversationId,
+        senderId: user.id,
+        body: liveMessageBody(outgoing),
+        mediaUrl: outgoing.uri,
+        mediaKind: kind,
+        replyToId: outgoing.replyTo?.id,
+        message: outgoing,
+      }).catch((error) => {
+        logError('api', error, { action: 'enqueue_message' });
+        setMessages((current) =>
+          current.filter(
+            (item) => item.clientMessageId !== clientMessageId && item.id !== outgoing.id,
+          ),
+        );
+        Alert.alert('Message', toSafeUserMessage(error, 'Could not send that message.'));
+      });
       return;
     }
     simulateIncoming(outgoing);
   }
 
   function deleteMessage(message: ChatMessage, forEveryone: boolean) {
-    if (forEveryone && liveChat && conversationId) {
+    const clientKey = message.clientMessageId || message.id;
+    void cancelOutgoingMessage(clientKey);
+    if (forEveryone && liveChat && conversationId && message.status !== 'sending') {
       void deleteLiveMessage(message.id, true)
         .then(() => setMessages((current) => current.filter((item) => item.id !== message.id)))
         .catch((error) => Alert.alert('Message', toSafeUserMessage(error, 'Could not delete that message.')));
       return;
     }
-    setMessages((current) => current.filter((item) => item.id !== message.id));
+    setMessages((current) =>
+      current.filter((item) => item.id !== message.id && item.clientMessageId !== clientKey),
+    );
   }
 
   function send(text = draft) {
@@ -716,13 +907,27 @@ export default function ChatThreadScreen() {
             data={visibleMessages}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.thread}
-            initialNumToRender={12}
-            maxToRenderPerBatch={8}
-            windowSize={7}
+            initialNumToRender={16}
+            maxToRenderPerBatch={10}
+            windowSize={9}
             removeClippedSubviews
-            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            onScroll={onThreadScroll}
+            scrollEventThrottle={16}
+            onContentSizeChange={onThreadContentSizeChange}
             ListHeaderComponent={
               <View>
+                {liveChat && (loadingOlder || hasMoreOlder) ? (
+                  <View style={styles.olderWrap}>
+                    {loadingOlder ? (
+                      <ActivityIndicator color={AuthColors.primary} />
+                    ) : (
+                      <Pressable onPress={loadOlderMessages} hitSlop={8}>
+                        <Text style={styles.olderText}>Load earlier messages</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ) : null}
                 {disappearing !== 'off' ? (
                   <View style={styles.disappearChip}>
                     <Ionicons name="timer-outline" size={14} color={AuthColors.primary} />
@@ -1003,6 +1208,17 @@ const styles = StyleSheet.create({
   thread: {
     paddingHorizontal: 12,
     paddingVertical: 12,
+  },
+  olderWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    marginBottom: 4,
+  },
+  olderText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: AuthColors.primary,
   },
   dateChip: {
     alignSelf: 'center',

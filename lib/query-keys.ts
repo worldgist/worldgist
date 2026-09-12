@@ -5,6 +5,8 @@ export const queryKeys = {
   post: (id: string) => ['post', id] as const,
   profile: (id: string) => ['profile', id] as const,
   notifications: (id: string) => ['notifications', id] as const,
+  notificationUnread: (id: string) => ['notifications', id, 'unread'] as const,
+  conversations: (id: string) => ['conversations', id] as const,
   social: () => ['social'] as const,
   connections: (id?: string, tab?: string) =>
     id && tab ? (['connections', id, tab] as const) : (['connections'] as const),

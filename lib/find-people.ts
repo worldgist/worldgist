@@ -148,7 +148,7 @@ async function legacyNameUsernameFind(query: string, limit: number): Promise<Fin
     .from('profiles')
     .select('id, username, display_name, full_name, bio, avatar_url, verified, followers_count')
     .or(
-      `username.ilike.${needle}%,username.ilike.${needle},display_name.ilike.%${needle}%,full_name.ilike.%${needle}%`,
+      `username.ilike.${needle}%,display_name.ilike.${needle}%,full_name.ilike.${needle}%`,
     )
     .limit(limit);
 
@@ -176,18 +176,6 @@ async function legacyNameUsernameFind(query: string, limit: number): Promise<Fin
   );
 }
 
-async function searchUsersFallback(query: string, limit: number): Promise<FindPeopleHit[]> {
-  const { data, error } = await supabase.rpc('search_users', {
-    p_query: query,
-    p_limit: limit,
-  });
-  if (error) {
-    if (!isMissingRpc(error)) logError('api', error, { action: 'find_people_search_users_fallback' });
-    return [];
-  }
-  return mapRpcHits(parseRpcHits(data));
-}
-
 /** Find Worldgist users by full name or username only (Facebook-style). */
 export async function findPeople(query: string, limit = 24): Promise<FindPeopleHit[]> {
   const term = query.trim();
@@ -210,16 +198,11 @@ export async function findPeople(query: string, limit = 24): Promise<FindPeopleH
     remote = await legacyNameUsernameFind(term, limit);
   } else {
     logError('api', error, { action: 'find_people' });
-    remote = await legacyNameUsernameFind(term, limit);
+    // Rate-limit / transient: do not fan out extra table scans.
+    return mergeHits([], seed, limit);
   }
 
-  if (!remote.length) {
-    remote = await searchUsersFallback(term, limit);
-  }
-  if (!remote.length) {
-    remote = await legacyNameUsernameFind(term, limit);
-  }
-
+  // RPC succeeded (even with zero hits) — skip cascading fallbacks.
   return mergeHits(remote, seed, limit);
 }
 

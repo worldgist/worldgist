@@ -2,7 +2,6 @@ import { Avatar } from '@/components/chat/avatar';
 import { AuthColors } from '@/constants/auth';
 import { formatDistance } from '@/lib/geo';
 import type { NearbyPerson } from '@/lib/nearby-contacts-api';
-import { usePeerPresence } from '@/context/realtime-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -13,9 +12,9 @@ type NearbyContactRowProps = {
 };
 
 export function NearbyContactRow({ person, onPress, onInfo }: NearbyContactRowProps) {
-  const { online } = usePeerPresence(person.peerUserId);
+  // No per-row presence subscription — open the profile/chat for live status.
   const distance = formatDistance(person.distanceMeters);
-  const subtitle = online ? `Online · ${distance}` : distance || person.locationLabel || person.handle;
+  const subtitle = distance || person.locationLabel || person.handle;
 
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
@@ -25,7 +24,6 @@ export function NearbyContactRow({ person, onPress, onInfo }: NearbyContactRowPr
         size={48}
         uri={person.avatarUri}
         verified={person.verified}
-        online={online}
       />
       <View style={styles.body}>
         <View style={styles.nameRow}>
@@ -36,13 +34,13 @@ export function NearbyContactRow({ person, onPress, onInfo }: NearbyContactRowPr
             <Ionicons name="checkmark-circle" size={15} color={AuthColors.primary} />
           ) : null}
         </View>
-        <Text style={[styles.status, online && styles.statusOnline]} numberOfLines={1}>
+        <Text style={styles.status} numberOfLines={1}>
           {subtitle}
         </Text>
       </View>
       {onInfo ? (
-        <Pressable onPress={onInfo} hitSlop={10} style={styles.infoBtn} accessibilityLabel="Contact info">
-          <Ionicons name="information-circle-outline" size={22} color={AuthColors.primary} />
+        <Pressable onPress={onInfo} hitSlop={8} style={styles.info}>
+          <Ionicons name="information-circle-outline" size={22} color={AuthColors.lightMuted} />
         </Pressable>
       ) : null}
     </Pressable>
@@ -53,13 +51,12 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: AuthColors.white,
+    gap: 12,
   },
   pressed: {
-    backgroundColor: AuthColors.lightFill,
+    opacity: 0.85,
   },
   body: {
     flex: 1,
@@ -71,24 +68,17 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   name: {
-    flexShrink: 1,
     fontSize: 16,
     fontWeight: '600',
     color: AuthColors.lightText,
+    flexShrink: 1,
   },
   status: {
     marginTop: 2,
-    fontSize: 14,
+    fontSize: 13,
     color: AuthColors.lightMuted,
   },
-  statusOnline: {
-    color: AuthColors.success,
-    fontWeight: '600',
-  },
-  infoBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  info: {
+    padding: 4,
   },
 });

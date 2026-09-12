@@ -1,5 +1,5 @@
-import { AuthColors } from '@/constants/auth';
 import { AppSettingsContext } from '@/context/app-settings-context';
+import { AuthColors } from '@/constants/auth';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useContext, useEffect, useState } from 'react';
@@ -33,6 +33,17 @@ export function InlineVideo({
     instance.loop = true;
     instance.muted = defaultMuted;
     instance.volume = 1;
+    // Keep ahead-buffer small so off-screen / short views don't pull the whole file.
+    try {
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: userInitiated ? 8 : 3,
+        maxBufferBytes: userInitiated ? 2_500_000 : 1_200_000,
+        minBufferForPlayback: 0.5,
+        prioritizeTimeOverSizeThreshold: true,
+      };
+    } catch {
+      // Older native builds may not accept bufferOptions.
+    }
     if (startPlaying) instance.play();
     else instance.pause();
   });
@@ -64,6 +75,17 @@ export function InlineVideo({
       // Player may still be loading.
     }
   }, [player, startPlaying, uri]);
+
+  // Tear down network use when unmounted (scroll away).
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // ignore
+      }
+    };
+  }, [player]);
 
   function togglePlay() {
     if (playing) {

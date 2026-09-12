@@ -34,6 +34,10 @@ export type Paginated<T> = {
   hasMore: boolean;
 };
 
+export type FeedPagePayload = Paginated<import('@/constants/news').NewsPost> & {
+  reactions?: { id: string; liked: boolean; saved: boolean }[];
+};
+
 export const API_TIMEOUT_MS = 20_000;
 export const API_RETRY_COUNT = 1;
 
@@ -97,27 +101,35 @@ export async function withRetry<T>(fn: () => Promise<T>, retries = API_RETRY_COU
   throw last;
 }
 
-export async function runQuery<T>(fn: () => Promise<T>, fallback = 'Could not load that.'): Promise<ApiResult<T>> {
+export async function runQuery<T>(
+  fn: () => Promise<T>,
+  fallback = 'Could not load that.',
+  tags?: Record<string, string>,
+): Promise<ApiResult<T>> {
   const done = startTimer();
   try {
     const data = await withRetry(fn);
-    done('api.latency');
+    done('api.latency', tags);
     if (data == null) return empty();
     return ok(data);
   } catch (error) {
-    done('api.latency', { error: '1' });
+    done('api.latency', { ...tags, error: '1' });
     return fail(error, fallback);
   }
 }
 
-export async function runMutation<T>(fn: () => Promise<T>, fallback = 'Could not save that change.'): Promise<ApiResult<T>> {
+export async function runMutation<T>(
+  fn: () => Promise<T>,
+  fallback = 'Could not save that change.',
+  tags?: Record<string, string>,
+): Promise<ApiResult<T>> {
   const done = startTimer();
   try {
     const data = await withTimeout(fn());
-    done('api.latency');
+    done('api.latency', tags);
     return ok(data);
   } catch (error) {
-    done('api.latency', { error: '1' });
+    done('api.latency', { ...tags, error: '1' });
     return fail(error, fallback);
   }
 }

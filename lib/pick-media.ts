@@ -86,7 +86,7 @@ export async function pickFromLibrary(
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes,
-      quality: 0.62,
+      quality: 0.55,
       allowsMultipleSelection: multiple,
       selectionLimit: multiple ? selectionLimit : 1,
       videoMaxDuration: 120,

@@ -1,10 +1,11 @@
 import { formatCount } from '@/constants/news';
-import { XColors, XTypography } from '@/constants/x-ui';
+import { AuthColors } from '@/constants/auth';
+import { XColors } from '@/constants/x-ui';
 import { useEngagement } from '@/context/engagement-context';
 import { ReactionButton } from '@/components/feed/reaction-button';
+import { usePostSocial } from '@/hooks/use-post-social';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AuthColors } from '@/constants/auth';
 
 type EngagementBarProps = {
   id: string;
@@ -67,27 +68,18 @@ export function EngagementBar({
   onReply,
   onRepost,
 }: EngagementBarProps) {
-  const {
-    isLiked,
-    isSaved,
-    likeCount,
-    commentCount,
-    shareCount,
-    toggleLike,
-    toggleSave,
-    openShare,
-    openComments,
-  } = useEngagement();
+  const { commentCount, shareCount, toggleLike, toggleSave, openShare, openComments } = useEngagement();
+  const social = usePostSocial(id);
 
-  const liked = isLiked(id);
-  const saved = isSaved(id);
+  const liked = social.liked;
+  const saved = social.saved;
   const icon = compact ? 16 : 18;
 
   if (variant === 'x') {
     const views = Math.max(likes + comments + shares, shares);
     const replies = commentCount(id, comments);
     const reposts = shareCount(id, shares);
-    const hearts = likeCount(id, likes);
+    const hearts = likes + (liked ? 1 : 0);
 
     return (
       <View style={styles.xRow}>

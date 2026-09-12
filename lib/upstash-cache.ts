@@ -1,4 +1,5 @@
 import { logError } from '@/lib/log';
+import { recordMetric } from '@/lib/metrics';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 /** Server-side Upstash TTLs (seconds). */
@@ -149,7 +150,11 @@ export async function withCache<T>(
 ): Promise<T> {
   if (!options?.bypass) {
     const hit = await cacheGet<T>(key);
-    if (hit !== null) return hit;
+    if (hit !== null) {
+      recordMetric('cache.hit', 1, { key: key.slice(0, 48) });
+      return hit;
+    }
+    recordMetric('cache.miss', 1, { key: key.slice(0, 48) });
 
     const pending = inflight.get(key);
     if (pending) return pending as Promise<T>;

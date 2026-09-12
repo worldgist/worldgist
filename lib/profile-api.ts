@@ -53,6 +53,7 @@ export function isVerificationStatus(value: string | null | undefined): value is
   return value === 'unverified' || value === 'pending' || value === 'verified' || value === 'rejected';
 }
 
+/** Full profile screen / edit only. Feed & lists should use AUTHOR_LITE_COLUMNS from author-lite. */
 export const PROFILE_COLUMNS =
   'id, username, full_name, display_name, bio, avatar_url, cover_url, location, website, cover_line, followers_count, following_count, posts_count, replies_count, media_count, likes_count, verified, verification_status, created_at';
 

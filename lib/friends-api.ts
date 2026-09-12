@@ -5,7 +5,7 @@ import { initialsFromName } from '@/lib/profile-format';
 import { logError } from '@/lib/log';
 import type { SuggestedUser } from '@/lib/profile-api';
 import { isMissingRpc, isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { invalidateFeedCaches, invalidateProfileCache } from '@/lib/upstash-cache';
+import { invalidateProfileCache } from '@/lib/upstash-cache';
 import { sessionUserId } from '@/lib/session';
 
 export type FriendshipStatus = 'none' | 'outgoing' | 'incoming' | 'friends';
@@ -56,7 +56,7 @@ function asStatus(value: unknown): FriendshipState {
 async function bustCaches(peerId: string) {
   try {
     const viewerId = await sessionUserId();
-    if (viewerId) void invalidateFeedCaches(viewerId);
+    // Friend/follow state is patched in the profile UI — don't force a full feed refetch.
     void invalidateProfileCache(peerId);
     if (viewerId) void invalidateProfileCache(viewerId);
   } catch {
@@ -67,6 +67,26 @@ async function bustCaches(peerId: string) {
 /** Attach live friendship_status onto suggested people so Add friend reflects pending requests. */
 export async function withFriendshipStatuses(people: SuggestedUser[]): Promise<SuggestedUser[]> {
   if (!isSupabaseConfigured || people.length === 0) return people;
+  const ids = people
+    .map((person) => person.supabaseId || person.id)
+    .filter((id): id is string => Boolean(id && isLivePostId(id)));
+  if (!ids.length) return people;
+
+  try {
+    const { data, error } = await supabase.rpc('friendship_statuses', { p_user_ids: ids });
+    if (!error && data && typeof data === 'object') {
+      const map = data as Record<string, unknown>;
+      return people.map((person) => {
+        const id = person.supabaseId || person.id;
+        const state = id ? asStatus(map[id]) : { status: 'none' as const };
+        return { ...person, friendStatus: state.status };
+      });
+    }
+  } catch {
+    // Fall through to sequential only if the batch RPC is missing.
+  }
+
+  // Legacy fallback (N round-trips) when friendship_statuses is not deployed yet.
   const rows = await Promise.all(
     people.map(async (person) => {
       const id = person.supabaseId || person.id;
@@ -169,7 +189,6 @@ export async function acceptFriendRequest(requestId: string): Promise<Friendship
   const state = asStatus(data);
   const viewerId = await sessionUserId();
   if (viewerId) {
-    void invalidateFeedCaches(viewerId);
     void invalidateProfileCache(viewerId);
   }
 

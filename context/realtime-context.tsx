@@ -105,7 +105,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           event: 'INSERT',
           schema: 'public',
           table: 'messages',
-          filter: `sender_id=neq.${user.id}`,
         },
         (payload) => {
           const row = payload.new as {
@@ -119,7 +118,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           if (row.created_at) {
             recordMetric('realtime.latency', Date.now() - new Date(row.created_at).getTime());
           }
-          if (!row.conversation_id || row.sender_id === user.id) return;
+          // Filter client-side: `sender_id=neq.*` realtime filters are unreliable.
+          if (!row.conversation_id || !row.sender_id || row.sender_id === user.id) return;
           if (activeRef.current === row.conversation_id) return;
           if (
             isUserBlockedRef.current(row.conversation_id, row.sender_id) ||
@@ -144,6 +144,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       void supabase.removeChannel(channel);
     };
   }, [addUnread, user?.id]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !user?.id) return;
+    // Tear down any peer presence channels left after logout / account switch.
+    return () => {
+      for (const [, entry] of peers.current) {
+        void supabase.removeChannel(entry.channel);
+      }
+      peers.current.clear();
+      setOnline({});
+      setSeen({});
+      setActiveConversationId(null);
+    };
+  }, [user?.id]);
 
   const watchUser = useCallback((userId: string) => {
     if (!isSupabaseConfigured || !userId) return () => undefined;
@@ -225,14 +239,14 @@ export function useRealtime() {
   return value;
 }
 
-export function usePeerPresence(userId?: string | null) {
+export function usePeerPresence(userId?: string | null, enabled = true) {
   const { isOnline, lastSeenAt, watchUser } = useRealtime();
   useEffect(() => {
-    if (!userId || !isLivePostId(userId)) return;
+    if (!enabled || !userId || !isLivePostId(userId)) return;
     return watchUser(userId);
-  }, [userId, watchUser]);
+  }, [enabled, userId, watchUser]);
   return {
-    online: Boolean(userId && isOnline(userId)),
-    lastSeenAt: userId ? lastSeenAt(userId) : null,
+    online: Boolean(enabled && userId && isOnline(userId)),
+    lastSeenAt: enabled && userId ? lastSeenAt(userId) : null,
   };
 }

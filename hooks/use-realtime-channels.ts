@@ -17,11 +17,21 @@ export function useConversationRealtime(
     onPeerRead?: (at: string) => void;
     onPeerDelivered?: (messageIds: string[]) => void;
     onMessageDeleted?: (messageId: string) => void;
+    /** Fired when the conversation realtime channel is joined (use for catch-up fetch). */
+    onReady?: () => void;
+    /**
+     * When false, tear down typing + message channels (screen blurred / left).
+     * Defaults to true for backwards compatibility.
+     */
+    enabled?: boolean;
   },
 ) {
   const { user } = useAuth();
   const [peerTyping, setPeerTyping] = useState(false);
+  const [channelReady, setChannelReady] = useState(false);
   const stopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActiveRef = useRef(false);
+  const lastTypingSentRef = useRef(0);
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
   const onMessageRef = useRef(options.onMessage);
   onMessageRef.current = options.onMessage;
@@ -31,10 +41,13 @@ export function useConversationRealtime(
   onPeerDeliveredRef.current = options.onPeerDelivered;
   const onMessageDeletedRef = useRef(options.onMessageDeleted);
   onMessageDeletedRef.current = options.onMessageDeleted;
+  const onReadyRef = useRef(options.onReady);
+  onReadyRef.current = options.onReady;
+  const enabled = options.enabled !== false;
   const live = Boolean(conversationId && isLivePostId(conversationId));
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !live || !conversationId) return;
+    if (!isSupabaseConfigured || !live || !conversationId || !enabled) return;
     const channel = openSharedRealtimeChannel(realtimeChannels.typing(conversationId), {
       config: { broadcast: { self: false } },
     });
@@ -56,16 +69,24 @@ export function useConversationRealtime(
         const ids = Array.isArray(data.messageIds) ? data.messageIds.filter(Boolean) : [];
         if (ids.length) onPeerDeliveredRef.current?.(ids);
       })
+      .on('broadcast', { event: 'message' }, (payload) => {
+        // Instant path: peer delivers over the open WebSocket without waiting on postgres_changes.
+        const data = payload.payload as { message?: ChatMessage; userId?: string };
+        const message = data?.message;
+        if (!message?.id || data.userId === user?.id) return;
+        onMessageRef.current({ ...message, fromMe: false });
+      })
       .subscribe(subscribeOrLog('typing'));
     return () => {
       typingChannelRef.current = null;
       void supabase.removeChannel(channel);
       setPeerTyping(false);
     };
-  }, [conversationId, live, user?.id]);
+  }, [conversationId, enabled, live, user?.id]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !live || !conversationId || !user?.id) return;
+    if (!isSupabaseConfigured || !live || !conversationId || !user?.id || !enabled) return;
+    setChannelReady(false);
     const channel = openRealtimeChannel(realtimeChannels.conversation(conversationId))
       .on(
         'postgres_changes',
@@ -116,24 +137,51 @@ export function useConversationRealtime(
           onPeerReadRef.current?.(row.last_read_at);
         },
       )
-      .subscribe(subscribeOrLog('conversation'));
+      .subscribe((status, err) => {
+        subscribeOrLog('conversation')(status, err);
+        if (status === 'SUBSCRIBED') {
+          setChannelReady(true);
+          onReadyRef.current?.();
+        }
+      });
     return () => {
+      setChannelReady(false);
+      typingActiveRef.current = false;
+      lastTypingSentRef.current = 0;
+      if (stopRef.current) clearTimeout(stopRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [conversationId, live, user?.id]);
+  }, [conversationId, enabled, live, user?.id]);
 
   const sendTyping = useCallback((typing: boolean) => {
     if (stopRef.current) clearTimeout(stopRef.current);
     const channel = typingChannelRef.current;
-    if (channel) {
-      void broadcastSend(channel, 'typing', { userId: user?.id, typing });
+    if (!channel) return;
+
+    // Realtime-only — never persist typing. Throttle "true" so fast typing
+    // does not flood the channel; always emit "false" when they stop.
+    if (!typing) {
+      if (typingActiveRef.current) {
+        typingActiveRef.current = false;
+        lastTypingSentRef.current = 0;
+        void broadcastSend(channel, 'typing', { userId: user?.id, typing: false });
+      }
+      return;
     }
-    if (typing) {
-      stopRef.current = setTimeout(() => {
-        const ch = typingChannelRef.current;
-        if (ch) void broadcastSend(ch, 'typing', { userId: user?.id, typing: false });
-      }, 2500);
+
+    const now = Date.now();
+    if (!typingActiveRef.current || now - lastTypingSentRef.current >= 1500) {
+      typingActiveRef.current = true;
+      lastTypingSentRef.current = now;
+      void broadcastSend(channel, 'typing', { userId: user?.id, typing: true });
     }
+
+    stopRef.current = setTimeout(() => {
+      typingActiveRef.current = false;
+      lastTypingSentRef.current = 0;
+      const ch = typingChannelRef.current;
+      if (ch) void broadcastSend(ch, 'typing', { userId: user?.id, typing: false });
+    }, 2500);
   }, [user?.id]);
 
   const sendRead = useCallback(() => {
@@ -151,7 +199,24 @@ export function useConversationRealtime(
     [user?.id],
   );
 
-  return { peerTyping, sendTyping, sendRead, sendDelivered, live };
+  const broadcastMessage = useCallback(
+    (message: ChatMessage) => {
+      const channel = typingChannelRef.current;
+      if (!channel || !user?.id || !message.id) return;
+      void broadcastSend(channel, 'message', { userId: user.id, message });
+    },
+    [user?.id],
+  );
+
+  return {
+    peerTyping,
+    channelReady,
+    sendTyping,
+    sendRead,
+    sendDelivered,
+    broadcastMessage,
+    live,
+  };
 }
 
 export function useRepliesRealtime(postId: string | undefined, onReply: (postId: string) => void) {

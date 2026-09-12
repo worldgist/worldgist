@@ -1,6 +1,9 @@
 import { useAppSettings } from '@/context/app-settings-context';
 import { useProfile } from '@/context/profile-context';
+import { warmConversationCache } from '@/lib/conversation-cache';
+import { warmFeedCache } from '@/lib/feed-cache';
 import { fetchProfileCard } from '@/lib/profile-api';
+import { peekProfileCache, readProfileCache, writeProfileCache } from '@/lib/profile-cache';
 import { supabase } from '@/lib/supabase';
 import type { Session, User } from '@supabase/supabase-js';
 import {
@@ -23,6 +26,12 @@ type AuthValue = {
 
 const AuthContext = createContext<AuthValue | null>(null);
 
+function warmLocalCaches(userId: string) {
+  void warmFeedCache(userId, 'for-you');
+  void warmConversationCache(userId);
+  void readProfileCache(userId);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { updateProfile, applyRemoteProfile } = useProfile();
   const { patchSettings } = useAppSettings();
@@ -34,6 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (user: User | null) => {
       const token = ++hydrateGen.current;
       if (!user) return;
+      warmLocalCaches(user.id);
+      const cached = peekProfileCache(user.id);
+      if (cached?.name) {
+        applyRemoteProfile({ ...cached, id: 'me' });
+      }
       const meta = user.user_metadata ?? {};
       const name = String(meta.full_name ?? '').trim();
       const username = String(meta.username ?? '').trim();
@@ -51,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void fetchProfileCard().then((account) => {
         if (token !== hydrateGen.current || !account) return;
         applyRemoteProfile(account);
+        void writeProfileCache(user.id, { ...account, id: 'me' });
       });
     },
     [applyRemoteProfile, patchSettings, updateProfile],

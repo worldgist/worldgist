@@ -4,7 +4,6 @@ import type { ChatItem } from '@/constants/chats';
 import { useChatCounts } from '@/context/chat-counts-context';
 import { useChatModeration } from '@/context/chat-moderation-context';
 import { useContactEdit } from '@/context/contact-edit-context';
-import { usePeerPresence } from '@/context/realtime-context';
 import { openChatInfo } from '@/lib/open-account';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
@@ -22,7 +21,7 @@ export function ChatRow({ chat, onPress }: ChatRowProps) {
   const { deleteConversation } = useChatModeration();
   const { markRead, markUnread } = useChatCounts();
   const { displayName } = useContactEdit();
-  const { online } = usePeerPresence(!chat.isGroup ? chat.peerUserId : undefined);
+  // Presence is subscribed only on the open chat / profile — not every inbox row.
   const [deleteOpen, setDeleteOpen] = useState(false);
   const name = displayName(chat.name, chat.id, chat.peerUserId);
   const unread = Boolean(chat.unread);
@@ -60,7 +59,6 @@ export function ChatRow({ chat, onPress }: ChatRowProps) {
           uri={chat.avatarUri}
           ring={false}
           group={chat.isGroup}
-          online={online}
           verified={chat.verified}
         />
 

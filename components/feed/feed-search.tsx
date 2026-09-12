@@ -1,4 +1,5 @@
 import { Avatar } from '@/components/chat/avatar';
+import type { PublicAccount } from '@/constants/accounts';
 import { AuthColors } from '@/constants/auth';
 import {
   WORLDGIST_SEARCHES,
@@ -19,7 +20,7 @@ type FeedSearchProps = {
   onChangeQuery: (value: string) => void;
   onSubmit: (value: string) => void;
   onOpenPost: (id: string) => void;
-  onOpenUser: (id: string) => void;
+  onOpenUser: (id: string, account?: PublicAccount) => void;
   onOpenHashtag: (tag: string) => void;
   onOpenTopic: (slug: string) => void;
   onClearRecent: () => void;
@@ -127,7 +128,7 @@ export function FeedSearch({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>People</Text>
           {page.users.map((hit) => (
-            <UserHitRow key={hit.id} hit={hit} onPress={() => onOpenUser(hit.id)} />
+            <UserHitRow key={hit.id} hit={hit} onPress={() => onOpenUser(hit.id, hit.account)} />
           ))}
         </View>
       ) : null}

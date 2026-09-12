@@ -12,6 +12,7 @@ export type PostComment = {
   id: string;
   postId: string;
   parentId?: string;
+  authorId?: string;
   name: string;
   handle: string;
   initials: string;
@@ -19,6 +20,8 @@ export type PostComment = {
   text: string;
   time: string;
   likes: number;
+  avatarUri?: string;
+  verified?: boolean;
   mentions?: { id: string; handle: string }[];
   attachment?: CommentAttachment;
 };

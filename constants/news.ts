@@ -40,7 +40,12 @@ export type NewsPost = {
   headline: string;
   summary: string;
   body: string;
+  /** Medium / feed-sized image (preview). */
   image?: string;
+  /** Small image for grids and placeholders. */
+  imageThumb?: string;
+  /** Highest-res image for detail / lightbox. */
+  imageFull?: string;
   video?: string;
   videoPoster?: string;
   location?: string;

@@ -8,7 +8,8 @@ import { StyleSheet, View } from 'react-native';
 type PostMediaBlockProps = {
   post: NewsPost;
   recyclingKey: string;
-  variant?: 'card' | 'full';
+  /** thumb = grid, card = feed, full = detail. */
+  variant?: 'thumb' | 'card' | 'full';
   priority?: 'low' | 'normal' | 'high';
 };
 
@@ -27,16 +28,23 @@ export function PostMediaBlock({
       <FeedVideo
         uri={media.mediaUri}
         poster={post.videoPoster || (post.image && post.image !== post.video ? post.image : undefined)}
+        postId={post.id}
+        eager={variant === 'full'}
         recyclingKey={`${recyclingKey}-v`}
         style={[styles.media, styles.video, variant === 'full' && styles.mediaFull]}
       />
     );
   }
 
+  const uri =
+    variant === 'full' ? media.fullUri : variant === 'thumb' ? media.thumbUri : media.mediaUri;
+  const placeholder = variant === 'full' || variant === 'card' ? media.thumbUri : undefined;
+
   return (
     <FeedImage
-      uri={media.mediaUri}
-      variant={variant}
+      uri={uri}
+      placeholderUri={placeholder && placeholder !== uri ? placeholder : undefined}
+      variant={variant === 'full' ? 'full' : variant === 'thumb' ? 'thumb' : 'card'}
       recyclingKey={`${recyclingKey}-img`}
       style={[styles.media, variant === 'full' && styles.mediaFull]}
       priority={priority}

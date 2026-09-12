@@ -1,5 +1,5 @@
 import { AuthColors } from '@/constants/auth';
-import { mediaFallbacks, type MediaVariant } from '@/lib/media-url';
+import { mediaFallbacks, mediaUrl, type MediaVariant } from '@/lib/media-url';
 import { recordMetric } from '@/lib/metrics';
 import { Image } from 'expo-image';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -7,14 +7,27 @@ import { StyleSheet, type ImageStyle, type StyleProp } from 'react-native';
 
 type FeedImageProps = {
   uri?: string | null;
+  /** Optional small image shown while the main URI loads. */
+  placeholderUri?: string | null;
   variant?: MediaVariant;
   recyclingKey?: string;
   style?: StyleProp<ImageStyle>;
   priority?: 'low' | 'normal' | 'high';
 };
 
-function FeedImageInner({ uri, variant = 'card', recyclingKey, style, priority = 'low' }: FeedImageProps) {
+function FeedImageInner({
+  uri,
+  placeholderUri,
+  variant = 'card',
+  recyclingKey,
+  style,
+  priority = 'low',
+}: FeedImageProps) {
   const sources = useMemo(() => mediaFallbacks(uri, variant), [uri, variant]);
+  const placeholder = useMemo(() => {
+    if (!placeholderUri) return undefined;
+    return mediaUrl(placeholderUri, 'thumb');
+  }, [placeholderUri]);
   const [index, setIndex] = useState(0);
   useEffect(() => {
     setIndex(0);
@@ -28,6 +41,8 @@ function FeedImageInner({ uri, variant = 'card', recyclingKey, style, priority =
   return (
     <Image
       source={{ uri: src }}
+      placeholder={placeholder ? { uri: placeholder } : undefined}
+      placeholderContentFit="cover"
       style={[styles.fill, style]}
       contentFit="cover"
       cachePolicy="memory-disk"

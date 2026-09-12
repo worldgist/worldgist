@@ -8,6 +8,7 @@ import { AuthColors } from '@/constants/auth';
 import type { NewsPost } from '@/constants/news';
 import { postShareMessage, useEngagement } from '@/context/engagement-context';
 import { useFeedActions } from '@/context/feed-context';
+import { accountPreviewFromPost } from '@/lib/author-lite';
 import { openAccount } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
 import { Ionicons } from '@expo/vector-icons';
@@ -70,7 +71,7 @@ export function PostDetailContent({ post, likeDelta = 0, repostDelta = 0, onRepl
       ) : null}
 
       <View style={styles.authorRow}>
-        <Pressable onPress={() => openAccount(original.authorId)} hitSlop={6}>
+        <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} hitSlop={6}>
           <Avatar
             initials={original.initials}
             color={original.color}
@@ -80,7 +81,7 @@ export function PostDetailContent({ post, likeDelta = 0, repostDelta = 0, onRepl
           />
         </Pressable>
         <View style={styles.authorMeta}>
-          <Pressable onPress={() => openAccount(original.authorId)}>
+          <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))}>
             <View style={styles.nameRow}>
               <Text style={styles.name}>{original.source}</Text>
               {original.verified ? (

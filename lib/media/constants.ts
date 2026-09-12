@@ -1,9 +1,13 @@
 export const MEDIA_BUCKET = 'post-media';
 
+/** On-device JPEG variants written at upload time. */
 export const IMAGE_VARIANTS = {
-  thumb: { width: 480, quality: 0.55, file: 'thumb.jpg' },
-  preview: { width: 640, quality: 0.62, file: 'preview.jpg' },
-  full: { width: 1280, quality: 0.7, file: 'index.jpg' },
+  /** Grids, avatars-in-list, progressive placeholders. */
+  thumb: { width: 360, quality: 0.5, file: 'thumb.jpg' },
+  /** Home / feed cards (phone-width). */
+  preview: { width: 720, quality: 0.58, file: 'preview.jpg' },
+  /** Detail / lightbox. */
+  full: { width: 1280, quality: 0.68, file: 'index.jpg' },
 } as const;
 
 export const VIDEO_RENDITIONS = ['360p', '720p'] as const;

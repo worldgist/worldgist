@@ -1,16 +1,20 @@
 import type { ChatItem } from '@/constants/chats';
+import { useAuth } from '@/context/auth-context';
 import { useRealtime } from '@/context/realtime-context';
+import { CACHE_TTL_MS } from '@/lib/cache-keys';
 import {
   findConversationInCache,
   getConversationCache,
+  peekConversationCache,
+  readConversationCache,
   setConversationCache,
 } from '@/lib/conversation-cache';
 import { subscribeInboxRefresh } from '@/lib/inbox-refresh';
 import { fetchConversations } from '@/lib/live-chat';
-import { logError } from '@/lib/log';
-import { sessionUserId } from '@/lib/session';
+import { queryKeys } from '@/lib/query-keys';
 import { isSupabaseConfigured } from '@/lib/supabase';
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export { findConversationInCache };
 
@@ -26,50 +30,91 @@ function isAuthError(error: unknown) {
   return message === 'Sign in to continue.';
 }
 
-export function useConversations(enabled = true) {
-  const { inboxTick } = useRealtime();
-  const [items, setItems] = useState<ChatItem[]>(() => getConversationCache());
-  const [loading, setLoading] = useState(
-    Boolean(isSupabaseConfigured && enabled && getConversationCache().length === 0),
-  );
+const CONVERSATIONS_STALE_MS = Math.min(CACHE_TTL_MS.profile, 60_000);
 
-  const reload = useCallback(async () => {
-    if (!isSupabaseConfigured || !enabled) {
-      setItems([]);
-      setConversationCache([]);
-      setLoading(false);
-      return;
-    }
-    const viewerId = await sessionUserId();
-    if (!viewerId) {
-      setItems([]);
-      setConversationCache([]);
-      setLoading(false);
-      return;
-    }
-    try {
-      const next = await fetchConversations();
-      setConversationCache(next);
-      setItems(next);
-    } catch (error) {
-      if (isAuthError(error)) {
-        setItems([]);
-        setConversationCache([]);
-        return;
-      }
-      logError('api', error, { action: 'conversations' });
-    } finally {
-      setLoading(false);
-    }
-  }, [enabled]);
+export function useConversations(enabled = true) {
+  const { user } = useAuth();
+  const { inboxTick } = useRealtime();
+  const queryClient = useQueryClient();
+  const userId = user?.id;
+  const key = queryKeys.conversations(userId ?? 'anon');
+  const [diskReady, setDiskReady] = useState(() => {
+    if (!userId) return true;
+    return peekConversationCache(userId).length > 0;
+  });
 
   useEffect(() => {
-    void reload();
-  }, [inboxTick, reload]);
+    if (!enabled || !userId || !isSupabaseConfigured) {
+      setDiskReady(true);
+      return;
+    }
+    let alive = true;
+    const mem = peekConversationCache(userId);
+    if (mem.length) {
+      queryClient.setQueryData(key, mem);
+      setDiskReady(true);
+    }
+    void readConversationCache(userId).then((items) => {
+      if (!alive) return;
+      if (items.length) {
+        const existing = queryClient.getQueryData<ChatItem[]>(key);
+        if (!existing?.length) queryClient.setQueryData(key, items);
+      }
+      setDiskReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [enabled, key, queryClient, userId]);
 
-  useEffect(() => subscribeInboxRefresh(() => {
-    void reload();
-  }), [reload]);
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<ChatItem[]> => {
+      if (!isSupabaseConfigured) return [];
+      try {
+        const next = await fetchConversations();
+        setConversationCache(next, userId);
+        return next;
+      } catch (error) {
+        if (isAuthError(error)) {
+          setConversationCache([], userId);
+          return [];
+        }
+        throw error;
+      }
+    },
+    enabled: Boolean(enabled && isSupabaseConfigured && userId),
+    staleTime: CONVERSATIONS_STALE_MS,
+    gcTime: 30 * 60_000,
+    placeholderData: () => {
+      if (!userId) return undefined;
+      const cached = peekConversationCache(userId);
+      return cached.length ? cached : undefined;
+    },
+  });
 
-  return { items, loading, reload };
+  const tickSeen = useRef(inboxTick);
+  useEffect(() => {
+    if (!enabled || !userId) return;
+    if (tickSeen.current === inboxTick) return;
+    tickSeen.current = inboxTick;
+    void queryClient.invalidateQueries({ queryKey: key });
+  }, [enabled, inboxTick, key, queryClient, userId]);
+
+  useEffect(() => {
+    if (!enabled || !userId) return;
+    return subscribeInboxRefresh(() => {
+      void queryClient.invalidateQueries({ queryKey: key });
+    });
+  }, [enabled, key, queryClient, userId]);
+
+  const reload = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: key });
+    await query.refetch();
+  }, [key, query, queryClient]);
+
+  const items = query.data ?? getConversationCache();
+  const loading = query.isPending && items.length === 0 && diskReady;
+
+  return { items, loading, reload, isStale: query.isStale, refetch: query.refetch };
 }

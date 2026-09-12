@@ -1,6 +1,5 @@
 import { Avatar } from '@/components/chat/avatar';
 import { AuthColors } from '@/constants/auth';
-import { usePeerPresence } from '@/context/realtime-context';
 import { lastSeenLine } from '@/lib/last-seen';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -28,11 +27,8 @@ type ContactRowProps = {
 };
 
 export function ContactRow({ contact, onPress, onInfo }: ContactRowProps) {
-  const peerId = contact.peerUserId || (contact.source !== 'chat' ? contact.id : undefined);
-  const { online, lastSeenAt } = usePeerPresence(peerId);
-  const status = online
-    ? 'online'
-    : lastSeenLine(lastSeenAt, contact.lastSeen) || contact.handle || 'Worldgist';
+  // Avoid one presence channel per list row — subscribe on contact/profile screens instead.
+  const status = lastSeenLine(null, contact.lastSeen) || contact.handle || 'Worldgist';
 
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
@@ -42,7 +38,6 @@ export function ContactRow({ contact, onPress, onInfo }: ContactRowProps) {
         size={48}
         uri={contact.avatarUri}
         verified={contact.verified}
-        online={online}
       />
       <View style={styles.body}>
         <View style={styles.nameRow}>
@@ -53,7 +48,7 @@ export function ContactRow({ contact, onPress, onInfo }: ContactRowProps) {
             <Ionicons name="checkmark-circle" size={15} color={AuthColors.primary} />
           ) : null}
         </View>
-        <Text style={[styles.status, online && styles.statusOnline]} numberOfLines={1}>
+        <Text style={styles.status} numberOfLines={1}>
           {status}
         </Text>
       </View>

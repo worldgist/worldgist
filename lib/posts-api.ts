@@ -185,6 +185,27 @@ export async function fetchReplies(postId: string, cursor: FeedCursor = null, li
   });
 }
 
+/** One RPC for root replies + nested replies (avoids N+1 on comment sheet open). */
+export async function fetchReplyTree(postId: string, limit = 40) {
+  if (!isSupabaseConfigured) return { items: [] as ReturnType<typeof mapPostCard>[], rootIds: [] as string[] };
+  const viewerId = await sessionUserId();
+
+  const tree = await supabase.rpc('list_reply_tree', { p_post_id: postId, p_limit: limit });
+  if (!tree.error && tree.data) {
+    const payload = tree.data as { data?: PostCardJson[]; root_ids?: string[] };
+    const cards = (payload.data ?? []).filter(Boolean);
+    const rootIds = (payload.root_ids ?? []).filter(Boolean);
+    return {
+      items: cards.map((card) => mapPostCard(card, viewerId)),
+      rootIds,
+    };
+  }
+
+  // Fallback: one page of roots only (no per-root nested fan-out).
+  const page = await fetchReplies(postId, null, limit);
+  return { items: page.items, rootIds: page.items.map((item) => item.id) };
+}
+
 const POST_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -329,8 +350,7 @@ export async function toggleLiveFollow(userId: string) {
     logError('api', error, { action: 'follow' });
     throw error;
   }
-  const viewerId = await sessionUserId();
-  if (viewerId) void invalidateFeedCaches(viewerId);
+  // Profile UI updates locally; avoid blowing the whole feed cache on a follow.
   void invalidateProfileCache(userId);
   return data as { following: boolean };
 }

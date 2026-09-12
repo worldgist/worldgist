@@ -5,7 +5,7 @@ import { CommentMedia, CommentMediaAction } from '@/components/feed/comment-medi
 import { MentionSuggestions } from '@/components/mentions/mention-suggestions';
 import { AuthColors } from '@/constants/auth';
 import type { CommentAttachment, PostComment } from '@/constants/comments';
-import { getAccountByHandle } from '@/constants/accounts';
+import { BLANK_ACCOUNT, getAccountByHandle } from '@/constants/accounts';
 import { useEngagement } from '@/context/engagement-context';
 import { useAuth } from '@/context/auth-context';
 import { useProfile } from '@/context/profile-context';
@@ -13,7 +13,7 @@ import { useReplyMutation } from '@/hooks/use-social-mutations';
 import { useMentionInput } from '@/hooks/use-mention-input';
 import { useRepliesRealtime } from '@/hooks/use-realtime-channels';
 import { isLivePostId } from '@/lib/post-id';
-import { fetchPostCard, fetchReplies } from '@/lib/posts-api';
+import { fetchPostCard, fetchReplyTree } from '@/lib/posts-api';
 import { commentFromPost } from '@/lib/posts-map';
 import { isTextDocument, readTextDocument } from '@/lib/file-kind';
 import { formatBytes, formatClock } from '@/lib/media-format';
@@ -140,21 +140,18 @@ function usePostThreadState(
     if (!isLivePostId(postId)) return;
     let alive = true;
     void (async () => {
-      const page = await fetchReplies(postId);
+      const tree = await fetchReplyTree(postId);
       if (!alive) return;
-      const rootComments = page.items.map((post) => commentFromPost(post, postId));
-      const nestedPages = await Promise.all(
-        rootComments.map(async (root) => {
-          const nested = await fetchReplies(root.id);
-          return nested.items.map((post) => ({
-            ...commentFromPost(post, postId),
-            parentId: root.id,
-            postId,
-          }));
-        }),
-      );
-      if (!alive) return;
-      setRemote([...rootComments, ...nestedPages.flat()]);
+      const rootIdSet = new Set(tree.rootIds);
+      const mapped = tree.items.map((post) => {
+        const base = commentFromPost(post, postId);
+        // Nested replies point at a root comment, not the original post.
+        if (post.replyToId && rootIdSet.has(post.replyToId)) {
+          return { ...base, parentId: post.replyToId, postId };
+        }
+        return { ...base, postId };
+      });
+      setRemote(mapped);
     })();
     return () => {
       alive = false;
@@ -276,8 +273,18 @@ function usePostThreadState(
 
   function openCommentProfile(comment: PostComment) {
     onBeforeProfileNavigate?.();
-    const account = getAccountByHandle(comment.handle);
-    openAccount(account?.id);
+    const preview = {
+      ...BLANK_ACCOUNT,
+      id: comment.authorId || getAccountByHandle(comment.handle)?.id || comment.handle,
+      supabaseId: comment.authorId && comment.authorId !== 'me' ? comment.authorId : undefined,
+      name: comment.name,
+      handle: comment.handle,
+      initials: comment.initials,
+      color: comment.color,
+      verified: Boolean(comment.verified),
+      avatarUri: comment.avatarUri,
+    };
+    openAccount(preview.supabaseId || preview.id, preview);
   }
 
   return {

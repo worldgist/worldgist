@@ -1,6 +1,13 @@
+import type { ReactionKind } from '@/constants/reactions';
 import type { CommentAttachment, PostComment } from '@/constants/comments';
 import type { NewsPost } from '@/constants/news';
 import { toSafeUserMessage } from '@/lib/errors';
+import {
+  patchFeedPosts,
+  patchPostCommentCount,
+  patchPostShareCount,
+  removeFeedPost,
+} from '@/lib/query-cache-patch';
 import { queryKeys } from '@/lib/query-keys';
 import {
   createLivePost,
@@ -10,19 +17,20 @@ import {
   toggleLiveRepost,
 } from '@/lib/posts-api';
 import { isLivePostId } from '@/lib/post-id';
-import { isSupabaseConfigured } from '@/lib/supabase';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
 
 export type SocialState = {
   liked: Record<string, boolean>;
   saved: Record<string, boolean>;
+  reactions: Record<string, ReactionKind>;
 };
 
 export function emptySocial(): SocialState {
   return {
     liked: {},
     saved: {},
+    reactions: {},
   };
 }
 
@@ -45,13 +53,17 @@ export function useLikeMutation() {
       await queryClient.cancelQueries({ queryKey: queryKeys.social() });
       const prev = queryClient.getQueryData<SocialState>(queryKeys.social());
       const social = readSocial(prev);
+      const nextLiked = !social.liked[postId];
       queryClient.setQueryData<SocialState>(queryKeys.social(), {
         ...social,
-        liked: { ...social.liked, [postId]: !social.liked[postId] },
+        liked: { ...social.liked, [postId]: nextLiked },
+        reactions: social.reactions ?? {},
       });
-      return { prev };
+      // Base like_count on cards excludes viewer like — nudge display base only when needed.
+      // UI uses base + (liked ? 1 : 0); keep base stable. No feed refetch.
+      return { prev, nextLiked };
     },
-    onError: (error, _postId, ctx) => {
+    onError: (error, postId, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(queryKeys.social(), ctx.prev);
       Alert.alert('Like', mutationErrorMessage(error, 'Could not update that like.'));
     },
@@ -61,10 +73,17 @@ export function useLikeMutation() {
         const social = readSocial(current);
         return { ...social, liked: { ...social.liked, [postId]: data.liked } };
       });
+      if (typeof data.like_count === 'number') {
+        // Server absolute count includes viewer; store base without viewer for UI helper.
+        const base = Math.max(0, data.like_count - (data.liked ? 1 : 0));
+        const apply = (item: NewsPost) => ({ ...item, likes: base });
+        patchFeedPosts(queryClient, postId, apply);
+        queryClient.setQueryData<NewsPost>(queryKeys.post(postId), (current) =>
+          current ? apply(current) : current,
+        );
+      }
     },
-    onSettled: (_data, _error, postId) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.post(postId) });
-    },
+    // Do not invalidate feed or post — UI already updated.
   });
 }
 
@@ -73,7 +92,6 @@ export function useBookmarkMutation() {
   return useMutation({
     mutationFn: async (postId: string) => {
       if (!isLivePostId(postId)) {
-        // onMutate already flipped the optimistic value — return that.
         const social = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
         return { saved: Boolean(social.saved[postId]), local: true as const };
       }
@@ -98,9 +116,6 @@ export function useBookmarkMutation() {
         const social = readSocial(current);
         return { ...social, saved: { ...social.saved, [postId]: data.saved } };
       });
-    },
-    onSettled: (_data, _error, postId) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.post(postId) });
     },
   });
 }
@@ -135,7 +150,12 @@ export function useReplyMutation(options: {
       });
       return { live };
     },
+    onMutate: async (input) => {
+      patchPostCommentCount(queryClient, input.postId, 1);
+      return { postId: input.postId };
+    },
     onError: (error, input) => {
+      patchPostCommentCount(queryClient, input.postId, -1);
       removeComment(input.comment.id);
       Alert.alert('Reply', mutationErrorMessage(error, 'Could not post that reply.'));
     },
@@ -146,10 +166,6 @@ export function useReplyMutation(options: {
         id: data.live.id,
         text: data.live.body || input.comment.text,
       });
-    },
-    onSettled: (_data, _error, input) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.post(input.postId) });
-      void queryClient.invalidateQueries({ queryKey: ['feed'] });
     },
   });
 }
@@ -168,14 +184,12 @@ export function useDeletePostMutation(options: {
     onMutate: async (postId) => {
       const prev = snapshot(postId);
       removeLocal(postId);
-      return { prev };
+      removeFeedPost(queryClient, postId);
+      return { prev, postId };
     },
-    onError: (error, _postId, ctx) => {
+    onError: (error, postId, ctx) => {
       if (ctx?.prev !== undefined) restore(ctx.prev);
       Alert.alert('Delete', mutationErrorMessage(error, 'Could not delete that post.'));
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['feed'] });
     },
   });
 }
@@ -211,17 +225,15 @@ export function useRepostMutation(options: {
       if (ctx?.optimisticId) remove(ctx.optimisticId);
       Alert.alert('Repost', mutationErrorMessage(error, 'Could not update that repost.'));
     },
-    onSuccess: (data, _postId, ctx) => {
+    onSuccess: (data, postId, ctx) => {
       if (ctx?.optimisticId) remove(ctx.optimisticId);
       if (data.reposted && data.post) {
         prepend(data.post);
+        patchPostShareCount(queryClient, postId, 1);
       } else if (data.id) {
         remove(data.id);
+        patchPostShareCount(queryClient, postId, -1);
       }
-    },
-    onSettled: (_data, _error, postId) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.post(postId) });
-      void queryClient.invalidateQueries({ queryKey: ['feed'] });
     },
   });
 }

@@ -17,6 +17,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   ScrollView,
@@ -40,14 +41,15 @@ export default function ChatsScreen() {
   const { isDeleted, isUserBlocked, isMessageBlocked } = useChatModeration();
   const { displayName } = useContactEdit();
   const { unreadFor, markAllRead, hydrateUnread } = useChatCounts();
-  const { items: liveChats, loading, reload } = useConversations(Boolean(user));
+  const { items: liveChats, loading, isStale, refetch } = useConversations(Boolean(user));
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
 
   useFocusEffect(
     useCallback(() => {
-      void reload();
-    }, [reload]),
+      // Paint from TanStack / memory cache; network only when stale.
+      if (isStale) void refetch();
+    }, [isStale, refetch]),
   );
 
   const source = isSupabaseConfigured ? liveChats : CHATS;
@@ -207,7 +209,12 @@ export default function ChatsScreen() {
           />
         )}
         ListEmptyComponent={
-          loading ? null : (
+          loading ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator color={AuthColors.primary} />
+              <Text style={[styles.empty, { marginTop: 12 }]}>Updating chats…</Text>
+            </View>
+          ) : (
             <View style={styles.emptyBox}>
               <View style={styles.emptyIcon}>
                 <Ionicons name="chatbubbles-outline" size={32} color={AuthColors.primary} />

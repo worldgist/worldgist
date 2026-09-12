@@ -123,16 +123,34 @@ export async function uploadPostMedia(
 
   const ext = extFromUri(item.uri, 'video');
   const original = await putObject(`${folder}/${index}.${ext}`, item.uri, 'video');
+
+  let posterUrl: string | undefined;
+  try {
+    const { captureVideoPoster } = await import('@/lib/video-poster');
+    const posterUri = await captureVideoPoster(item.uri);
+    if (posterUri) {
+      posterUrl = (await putObject(`${folder}/${index}.poster.jpg`, posterUri, 'image')).url;
+    }
+  } catch (error) {
+    logError('upload', error, { variant: 'poster' });
+  }
+
   return {
     kind: 'video',
     bucket: MEDIA_BUCKET,
     object_key: original.path,
     url: original.url,
+    poster_url: posterUrl ?? null,
+    thumb_url: posterUrl ?? null,
+    preview_url: posterUrl ?? null,
     mime_type: original.mime,
     bytes: original.bytes,
     sort_order: index,
     status: 'ready',
-    variants: [{ name: 'original', url: original.url, bytes: original.bytes }],
+    variants: [
+      { name: 'original', url: original.url, bytes: original.bytes },
+      ...(posterUrl ? [{ name: 'poster', url: posterUrl }] : []),
+    ],
   };
 }
 

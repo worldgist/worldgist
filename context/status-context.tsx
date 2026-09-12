@@ -101,8 +101,6 @@ export function StatusProvider({ children }: { children: ReactNode }) {
   const [liveViewers, setLiveViewers] = useState<StatusViewerPerson[]>([]);
   const [viewersLoading, setViewersLoading] = useState(false);
   const hydrateRef = useRef<() => Promise<void>>(async () => undefined);
-  const viewersStatusIdRef = useRef<string | null>(null);
-  viewersStatusIdRef.current = viewersStatusId;
 
   const decorateMine = useCallback(
     (item: StatusItem): StatusItem => ({
@@ -160,10 +158,18 @@ export function StatusProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
-    const channel = openRealtimeChannel(`${realtimeChannels.status(user.id)}:views`)
+    // Only listen while the viewers sheet is open — not for the whole app session.
+    if (!viewersOpen || !viewersStatusId) return;
+    const statusId = viewersStatusId;
+    const channel = openRealtimeChannel(`${realtimeChannels.status(user.id)}:views:${statusId}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'status_views' },
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'status_views',
+          filter: `status_id=eq.${statusId}`,
+        },
         (payload) => {
           const row = payload.new as { status_id?: string; viewer_id?: string };
           if (!row.status_id || row.viewer_id === user.id) return;
@@ -173,8 +179,7 @@ export function StatusProvider({ children }: { children: ReactNode }) {
               item.id === row.status_id ? { ...item, viewCount: (item.viewCount ?? 0) + 1 } : item,
             ),
           }));
-          if (viewersStatusIdRef.current && viewersStatusIdRef.current !== row.status_id) return;
-          void fetchStatusViewers(viewersStatusIdRef.current).then((next) => {
+          void fetchStatusViewers(statusId).then((next) => {
             setLiveViewers(next);
           });
         },
@@ -183,17 +188,21 @@ export function StatusProvider({ children }: { children: ReactNode }) {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user?.id]);
+  }, [user?.id, viewersOpen, viewersStatusId]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !user?.id) return;
+    // Like counts: only while viewing status UI (viewer sheet or status player open).
+    if (!viewersOpen && !queue) return;
+    const mineIds = new Set(mine.updates.map((item) => item.id).filter(Boolean));
+    if (!mineIds.size) return;
     const channel = openRealtimeChannel(`${realtimeChannels.status(user.id)}:likes`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'status_likes' },
         (payload) => {
           const row = (payload.new ?? payload.old) as { status_id?: string };
-          if (!row.status_id) return;
+          if (!row.status_id || !mineIds.has(row.status_id)) return;
           const delta = payload.eventType === 'INSERT' ? 1 : payload.eventType === 'DELETE' ? -1 : 0;
           if (!delta) return;
           setMine((current) => ({
@@ -210,7 +219,9 @@ export function StatusProvider({ children }: { children: ReactNode }) {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user?.id]);
+    // Intentionally omit mine.updates identity — only re-bind when UI opens/closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue, user?.id, viewersOpen]);
 
   useEffect(() => {
     if (!viewersOpen || !live) return;

@@ -16,7 +16,7 @@ import { isSupabaseConfigured } from '@/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Platform, Share } from 'react-native';
 
 const LOCAL_SAVED_KEY = 'wg:saved-posts';
@@ -153,7 +153,13 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       .then((raw) => {
         if (!alive || !raw) return;
         const parsed = JSON.parse(raw) as Record<string, ReactionKind>;
-        if (parsed && typeof parsed === 'object') setReactions(parsed);
+        if (parsed && typeof parsed === 'object') {
+          setReactions(parsed);
+          queryClient.setQueryData<SocialState>(queryKeys.social(), (current) => {
+            const social = current ?? emptySocial();
+            return { ...social, reactions: { ...social.reactions, ...parsed } };
+          });
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -175,6 +181,26 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
     return counts;
   }, [comments]);
 
+  // Keep latest maps in refs so getters/actions stay stable — liking one post
+  // must not rebuild context and re-render every feed row.
+  const socialRef = useRef(social);
+  socialRef.current = social;
+  const reactionsRef = useRef(reactions);
+  reactionsRef.current = reactions;
+  const lovedRef = useRef(loved);
+  lovedRef.current = loved;
+  const extraCommentsRef = useRef(extraComments);
+  extraCommentsRef.current = extraComments;
+  const extraSharesRef = useRef(extraShares);
+  extraSharesRef.current = extraShares;
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const commentLikesRef = useRef(commentLikes);
+  commentLikesRef.current = commentLikes;
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
+  const createdPostsRef = useRef(createdPosts);
+  createdPostsRef.current = createdPosts;
   const toggleLove = useCallback((id: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setLoved((current) => toggleSet(current, id));
@@ -191,9 +217,13 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         next[id] = 'like';
       }
       persistReactions(next);
+      queryClient.setQueryData<SocialState>(queryKeys.social(), (social) => {
+        const base = social ?? emptySocial();
+        return { ...base, reactions: { ...base.reactions, ...next } };
+      });
       return next;
     });
-  }, [likeMutation, persistReactions]);
+  }, [likeMutation, persistReactions, queryClient]);
 
   const setReaction = useCallback(
     (id: string, kind: ReactionKind | null) => {
@@ -208,6 +238,13 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         if (!kind) delete next[id];
         else next[id] = kind;
         persistReactions(next);
+        queryClient.setQueryData<SocialState>(queryKeys.social(), (social) => {
+          const base = social ?? emptySocial();
+          const reactions = { ...base.reactions };
+          if (!kind) delete reactions[id];
+          else reactions[id] = kind;
+          return { ...base, reactions };
+        });
 
         if (kind === 'love') {
           setLoved((lovedSet) => new Set(lovedSet).add(id));
@@ -247,10 +284,6 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
           const nextSaved = Boolean(data.saved);
           const latest = queryClient.getQueryData<SocialState>(queryKeys.social()) ?? emptySocial();
           persistLocalSaved({ ...latest.saved, [id]: nextSaved });
-          Alert.alert(
-            nextSaved ? 'Saved' : 'Removed',
-            nextSaved ? 'Post saved to your bookmarks.' : 'Post removed from your saved items.',
-          );
         },
       });
     },
@@ -366,13 +399,14 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       const social = current ?? emptySocial();
       const liked = { ...social.liked };
       const saved = { ...social.saved };
+      const reactions = { ...(social.reactions ?? {}) };
       for (const row of rows) {
         if (row.liked === true) liked[row.id] = true;
         else if (row.liked === false) liked[row.id] = false;
         if (row.saved === true) saved[row.id] = true;
         else if (row.saved === false) saved[row.id] = false;
       }
-      return { ...social, liked, saved };
+      return { ...social, liked, saved, reactions };
     });
   }, [queryClient]);
 
@@ -425,30 +459,32 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<EngagementContextValue>(
     () => ({
-      isLoved: (id) => loved.has(id) || reactions[id] === 'love',
-      isLiked: (id) => Boolean(social.liked[id] || reactions[id]),
-      isSaved: (id) => Boolean(social.saved[id]),
-      loveCount: (id, base) => base + (loved.has(id) || reactions[id] === 'love' ? 1 : 0),
-      likeCount: (id, base) => base + (social.liked[id] || reactions[id] ? 1 : 0),
-      commentCount: (id, base) => base + (extraComments[id] ?? 0),
-      shareCount: (id, base) => base + (extraShares[id] ?? 0),
+      isLoved: (id) => lovedRef.current.has(id) || reactionsRef.current[id] === 'love',
+      isLiked: (id) => Boolean(socialRef.current.liked[id] || reactionsRef.current[id]),
+      isSaved: (id) => Boolean(socialRef.current.saved[id]),
+      loveCount: (id, base) =>
+        base + (lovedRef.current.has(id) || reactionsRef.current[id] === 'love' ? 1 : 0),
+      likeCount: (id, base) =>
+        base + (socialRef.current.liked[id] || reactionsRef.current[id] ? 1 : 0),
+      commentCount: (id, base) => base + (extraCommentsRef.current[id] ?? 0),
+      shareCount: (id, base) => base + (extraSharesRef.current[id] ?? 0),
       toggleLove,
       toggleLike,
       toggleSave,
-      getReaction: (id) => reactions[id] ?? (social.liked[id] ? 'like' : null),
+      getReaction: (id) => reactionsRef.current[id] ?? (socialRef.current.liked[id] ? 'like' : null),
       setReaction,
       shareItem,
       openShare,
       closeShare,
       shareTarget,
-      commentsFor: (id) => comments.filter((item) => item.postId === id),
+      commentsFor: (id) => commentsRef.current.filter((item) => item.postId === id),
       commentsByHandle: (handle) =>
-        comments.filter((item) => item.handle.toLowerCase() === handle.toLowerCase()),
+        commentsRef.current.filter((item) => item.handle.toLowerCase() === handle.toLowerCase()),
       addComment,
       removeComment,
       replaceComment,
       toggleCommentLike: (commentId) => setCommentLikes((current) => toggleSet(current, commentId)),
-      isCommentLiked: (commentId) => commentLikes.has(commentId),
+      isCommentLiked: (commentId) => commentLikesRef.current.has(commentId),
       commentsTarget,
       openComments: (id, title) => setCommentsTarget({ id, title }),
       closeComments: () => setCommentsTarget(null),
@@ -458,29 +494,24 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       removePost,
       replacePost,
       applyServerReactions,
-      getPost: (id) => createdPosts.find((item) => item.id === id),
+      getPost: (id) => createdPostsRef.current.find((item) => item.id === id),
       votePoll,
-      isPinned: (id) => pinned.has(id),
+      isPinned: (id) => pinnedRef.current.has(id),
       togglePin,
       pinnedCount: pinned.size,
       likedIds: [
         ...new Set([
-          ...Object.keys(social.liked).filter((id) => social.liked[id]),
-          ...Object.keys(reactions),
+          ...Object.keys(socialRef.current.liked).filter((id) => socialRef.current.liked[id]),
+          ...Object.keys(reactionsRef.current),
         ]),
       ],
     }),
     [
-      loved,
-      reactions,
-      social,
-      extraShares,
-      extraComments,
-      comments,
-      commentLikes,
-      commentsTarget,
+      // Intentionally omit social/reactions/loved — feed rows subscribe per-post via usePostSocial.
       createdPosts,
-      pinned,
+      commentsTarget,
+      shareTarget,
+      pinned.size,
       toggleLove,
       toggleLike,
       toggleSave,
@@ -498,7 +529,6 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       applyServerReactions,
       votePoll,
       togglePin,
-      shareTarget,
     ],
   );
 

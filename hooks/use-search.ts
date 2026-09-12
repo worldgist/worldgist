@@ -1,6 +1,10 @@
 import { emptySearchPage, getSearchProvider, type SearchKind, type SearchPage } from '@/lib/search';
 import { useEffect, useState } from 'react';
 
+const SEARCH_DEBOUNCE_MS = 400;
+const MIN_SEARCH_LEN = 2;
+
+/** Server-side search with input debounce — never scans the full user table on device. */
 export function useSearch(query: string, kinds?: SearchKind[], limit = 8) {
   const [page, setPage] = useState<SearchPage>(() => emptySearchPage(query));
   const [loading, setLoading] = useState(false);
@@ -8,7 +12,7 @@ export function useSearch(query: string, kinds?: SearchKind[], limit = 8) {
 
   useEffect(() => {
     const term = query.trim();
-    if (term.length < 1) {
+    if (term.length < MIN_SEARCH_LEN) {
       setPage(emptySearchPage());
       setLoading(false);
       return;
@@ -27,7 +31,7 @@ export function useSearch(query: string, kinds?: SearchKind[], limit = 8) {
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 350);
+    }, SEARCH_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);

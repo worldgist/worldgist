@@ -254,6 +254,8 @@ type DbMessage = {
   media_url?: string | null;
   media_kind?: string | null;
   reply_to_id?: string | null;
+  client_message_id?: string | null;
+  seq?: number | string | null;
   created_at?: string;
   read?: boolean | null;
   reply_id?: string | null;
@@ -342,8 +344,21 @@ export function dbMessageToChat(row: DbMessage | Record<string, unknown>, myId: 
   const fileMeta = type === 'file' ? decodeFileMessageBody(rawBody) : null;
   const voiceMeta = type === 'voice' ? decodeVoiceMessageBody(rawBody) : null;
   const read = fromMe ? row.read === true : undefined;
+  const clientMessageId =
+    typeof row.client_message_id === 'string' && row.client_message_id
+      ? row.client_message_id
+      : row.id;
+  const seqRaw = row.seq;
+  const seq =
+    typeof seqRaw === 'number'
+      ? seqRaw
+      : typeof seqRaw === 'string' && seqRaw.trim()
+        ? Number(seqRaw)
+        : undefined;
   return {
     id: row.id,
+    clientMessageId,
+    seq: typeof seq === 'number' && Number.isFinite(seq) ? seq : undefined,
     text: fileMeta ? fileMeta.text : voiceMeta ? voiceMeta.text : rawBody,
     fromMe,
     time: timeAgo(created) || 'Now',

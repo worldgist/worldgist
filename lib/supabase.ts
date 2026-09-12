@@ -103,6 +103,8 @@ export function isAbortError(error: unknown) {
 }
 
 export async function rpcTimed(name: string, args: Record<string, unknown>, ms = 8_000) {
+  const { startTimer } = await import('@/lib/metrics');
+  const done = startTimer();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -110,8 +112,10 @@ export async function rpcTimed(name: string, args: Record<string, unknown>, ms =
     if (result.error && (controller.signal.aborted || isAbortError(result.error))) {
       throw timeoutError();
     }
+    done('db.latency', { rpc: name, error: result.error ? '1' : '0' });
     return result;
   } catch (error) {
+    done('db.latency', { rpc: name, error: '1' });
     if (controller.signal.aborted || isAbortError(error)) throw timeoutError();
     throw error;
   } finally {

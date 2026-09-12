@@ -8,6 +8,8 @@ import { AuthColors } from '@/constants/auth';
 import { formatCount, type NewsPost } from '@/constants/news';
 import { postShareLink, postShareMessage, useEngagement } from '@/context/engagement-context';
 import { useFeedActions } from '@/context/feed-context';
+import { usePostSocial } from '@/hooks/use-post-social';
+import { accountPreviewFromPost } from '@/lib/author-lite';
 import { openAccount } from '@/lib/open-account';
 import { isLivePostId } from '@/lib/post-id';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,8 +31,6 @@ function postBody(post: NewsPost) {
 
 function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCardProps) {
   const {
-    isSaved,
-    likeCount,
     commentCount,
     shareCount,
     toggleSave,
@@ -43,15 +43,16 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
   const { deletePost, repost } = useFeedActions();
 
   const original = post.kind === 'repost' && post.repostOf ? post.repostOf : post;
+  const social = usePostSocial(original.id);
   const text = postBody(original);
   const title = original.headline || text.slice(0, 80) || 'Post';
   const shareMessage = postShareMessage(original);
   const shareUrl = postShareLink(original.id);
-  const saved = isSaved(original.id);
+  const saved = social.saved;
   const pinnedOnProfile = isPinned(post.id);
   const own = post.authorId === 'me';
   const live = isLivePostId(original.id);
-  const likes = likeCount(original.id, original.likes);
+  const likes = original.likes + (social.liked ? 1 : 0);
   const comments = commentCount(original.id, original.comments);
   const shares = shareCount(original.id, original.shares);
 
@@ -94,7 +95,7 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
   return (
     <View style={[styles.card, detail && styles.cardDetail]}>
       <View style={styles.head}>
-        <Pressable onPress={() => openAccount(original.authorId)} style={styles.identity}>
+        <Pressable onPress={() => openAccount(original.authorId, accountPreviewFromPost(original))} style={styles.identity}>
           <Avatar
             initials={original.initials}
             color={original.color}
@@ -140,7 +141,7 @@ function HomePostCardInner({ post, onPress, onCommentPress, detail }: HomePostCa
       </BodyWrap>
 
       {/* Keep media outside navigate Pressable so play taps work. */}
-      <PostMediaBlock post={original} recyclingKey={original.id} variant="full" />
+      <PostMediaBlock post={original} recyclingKey={original.id} variant="card" priority="low" />
 
       <View style={styles.stats}>
         <ReactionSummary

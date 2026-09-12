@@ -2,16 +2,16 @@ export type MediaVariant = 'avatar' | 'thumb' | 'card' | 'full';
 
 const WIDTH: Record<MediaVariant, number> = {
   avatar: 96,
-  thumb: 240,
-  card: 640,
-  full: 1080,
+  thumb: 360,
+  card: 720,
+  full: 1280,
 };
 
 const QUALITY: Record<MediaVariant, number> = {
   avatar: 60,
   thumb: 45,
   card: 55,
-  full: 72,
+  full: 70,
 };
 
 function picsumSized(url: string, width: number) {
@@ -42,17 +42,23 @@ function isStatusMediaObject(url: string) {
   return /\/post-media\/[^/]+\/status\//.test(url);
 }
 
-function siblingThumb(url: string) {
-  if (url.includes('.thumb.')) return url;
-  return url.replace(/(\.[a-zA-Z0-9]+)(\?.*)?$/, '.thumb$1$2');
-}
-
 function isPostMediaObject(url: string) {
   return /\/storage\/v1\/object\/(?:public|sign)\/post-media\//.test(url);
 }
 
 function isProfileObject(url: string) {
   return /\/storage\/v1\/object\/(?:public|sign)\/(avatars|covers)\//.test(url);
+}
+
+/** Rewrite stored object URL to a sibling size file written at upload. */
+function siblingVariant(url: string, variant: 'thumb' | 'preview') {
+  if (url.includes(`.${variant}.`)) return url;
+  if (variant === 'thumb') {
+    if (url.includes('.preview.')) return url.replace('.preview.', '.thumb.');
+    return url.replace(/(\.[a-zA-Z0-9]+)(\?.*)?$/, '.thumb$1$2');
+  }
+  if (url.includes('.thumb.')) return url.replace('.thumb.', '.preview.');
+  return url.replace(/(\.[a-zA-Z0-9]+)(\?.*)?$/, '.preview$1$2');
 }
 
 export function isRemoteMediaUrl(uri?: string | null) {
@@ -68,15 +74,20 @@ export function mediaUrl(uri: string | undefined | null, variant: MediaVariant =
   if (uri.includes('images.unsplash.com') || uri.includes('unsplash.com')) return unsplashSized(uri, width, quality);
   if (variant === 'full') return uri;
   if (isProfileObject(uri) || variant === 'avatar') return uri;
+
   if (variant === 'thumb' || variant === 'card') {
-    if (uri.includes('.thumb.') || uri.includes('.preview.')) return uri;
     if (isStatusMediaObject(uri)) {
       const resize = variant === 'thumb' ? 'cover' : 'contain';
       return supabaseRender(uri, width, quality, resize) ?? uri;
     }
     if (isPostMediaObject(uri)) {
-      const thumb = siblingThumb(uri);
-      if (thumb !== uri) return thumb;
+      // Prefer dedicated uploaded siblings over the full object.
+      if (variant === 'thumb') {
+        if (uri.includes('.thumb.')) return uri;
+        return siblingVariant(uri, 'thumb');
+      }
+      if (uri.includes('.preview.') || uri.includes('.thumb.')) return uri;
+      return siblingVariant(uri, 'preview');
     }
     return supabaseRender(uri, width, quality, variant === 'thumb' ? 'cover' : 'contain') ?? uri;
   }
@@ -87,7 +98,10 @@ export function mediaFallbacks(uri: string | undefined | null, variant: MediaVar
   if (!uri) return [];
   const primary = mediaUrl(uri, variant);
   const rendered = isRemoteMediaUrl(uri) ? supabaseRender(uri, WIDTH[variant], QUALITY[variant]) : null;
-  const out = [primary, rendered, uri].filter((item, index, list): item is string => Boolean(item) && list.indexOf(item) === index);
+  // Prefer sized URLs first; keep original last so a missing sibling can recover.
+  const out = [primary, rendered, uri].filter(
+    (item, index, list): item is string => Boolean(item) && list.indexOf(item) === index,
+  );
   return out;
 }
 
