@@ -8,6 +8,7 @@ const config = getDefaultConfig(__dirname);
 // Latest @supabase/supabase-js breaks under Metro package-exports (Expo SDK 54).
 config.resolver.unstable_enablePackageExports = false;
 config.resolver.unstable_conditionNames = ['browser', 'require', 'react-native'];
+config.transformer.asyncRequireModulePath = path.resolve(__dirname, 'metro-async-require.js');
 
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules ?? {}),

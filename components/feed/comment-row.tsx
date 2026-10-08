@@ -5,6 +5,7 @@ import { CommentMedia } from '@/components/feed/comment-media';
 import { AuthColors } from '@/constants/auth';
 import type { CommentAttachment, PostComment } from '@/constants/comments';
 import { formatCount } from '@/constants/news';
+import { useCommentLike } from '@/hooks/use-comment-like';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -34,7 +35,7 @@ function AttachmentPreview({
 
 export function CommentRow({
   comment,
-  liked,
+  liked: likedOverride,
   replyCount,
   nested,
   highlighted,
@@ -45,19 +46,26 @@ export function CommentRow({
   onLayout,
 }: {
   comment: PostComment;
-  liked: boolean;
+  liked?: boolean;
   replyCount?: number;
   nested?: boolean;
   highlighted?: boolean;
-  onLike: () => void;
+  onLike?: () => void;
   onReply: () => void;
   onProfile: () => void;
   onOpenAttachment: (attachment: CommentAttachment) => void;
   onLayout?: (commentId: string, y: number, height: number) => void;
 }) {
-  const likeTotal = comment.likes + (liked ? 1 : 0);
+  const commentLike = useCommentLike(comment);
+  const liked = likedOverride ?? commentLike.liked;
+  const likeTotal = commentLike.likeTotal;
   const hasText = Boolean(comment.text?.trim());
   const hasAttachment = Boolean(comment.attachment);
+
+  function handleLike() {
+    commentLike.toggle();
+    onLike?.();
+  }
 
   return (
     <View
@@ -109,22 +117,37 @@ export function CommentRow({
         <View style={styles.metaRow}>
           <Text style={styles.time}>{comment.time}</Text>
           <Text style={styles.metaDot}>·</Text>
-          <Pressable onPress={onLike} hitSlop={8}>
-            <Text style={[styles.metaAction, liked && styles.metaLiked]}>Like</Text>
+          <Pressable
+            onPress={handleLike}
+            disabled={commentLike.busy}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={liked ? 'Unlike comment' : 'Like comment'}
+            style={styles.likeHit}>
+            <Text style={[styles.metaAction, liked && styles.metaLiked]}>{liked ? 'Liked' : 'Like'}</Text>
           </Pressable>
           <Text style={styles.metaDot}>·</Text>
-          <Pressable onPress={onReply} hitSlop={8}>
+          <Pressable
+            onPress={onReply}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Reply to comment">
             <Text style={styles.metaAction}>
               Reply{replyCount && replyCount > 0 ? ` · ${replyCount}` : ''}
             </Text>
           </Pressable>
           {likeTotal > 0 ? (
-            <View style={styles.likePill}>
+            <Pressable
+              onPress={handleLike}
+              disabled={commentLike.busy}
+              style={styles.likePill}
+              accessibilityRole="button"
+              accessibilityLabel={liked ? 'Unlike comment' : 'Like comment'}>
               <View style={styles.likeIcon}>
                 <Ionicons name="thumbs-up" size={9} color={AuthColors.white} />
               </View>
               <Text style={styles.likeCount}>{formatCount(likeTotal)}</Text>
-            </View>
+            </Pressable>
           ) : null}
         </View>
       </View>
@@ -212,6 +235,11 @@ const styles = StyleSheet.create({
   metaDot: {
     fontSize: 12,
     color: AuthColors.lightMuted,
+  },
+  likeHit: {
+    minWidth: 36,
+    minHeight: 28,
+    justifyContent: 'center',
   },
   metaAction: {
     fontSize: 12,

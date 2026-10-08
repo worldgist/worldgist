@@ -47,6 +47,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type ReplyTarget = {
   rootId: string;
+  /** The comment or reply this message is aimed at. */
+  commentId: string;
   name: string;
   handle: string;
   /** True when replying under an existing reply (not the top-level comment). */
@@ -201,8 +203,7 @@ function usePostThreadState(
     addComment,
     removeComment,
     replaceComment,
-    toggleCommentLike,
-    isCommentLiked,
+    applyServerReactions,
   } = useEngagement();
   const { user } = useAuth();
   const replyMutation = useReplyMutation({ removeComment, replaceComment });
@@ -214,20 +215,42 @@ function usePostThreadState(
   const [pending, setPending] = useState<CommentAttachment | null>(null);
   const [viewer, setViewer] = useState<CommentAttachment | null>(null);
   const [remote, setRemote] = useState<PostComment[]>([]);
+  const [outgoing, setOutgoing] = useState<PostComment[]>([]);
   const [highlightId, setHighlightId] = useState<string | undefined>(
     focus?.replyId ?? focus?.commentId,
   );
 
   const local = postId ? commentsFor(postId) : [];
   const comments = useMemo(() => {
-    const seen = new Set(local.map((item) => item.id));
-    return [...local, ...remote.filter((item) => !seen.has(item.id))];
-  }, [local, remote]);
+    const seen = new Set<string>();
+    const merged: PostComment[] = [];
+    for (const item of [...outgoing, ...local, ...remote]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    return merged;
+  }, [local, outgoing, remote]);
 
-  const { roots, repliesByParent } = useMemo(
-    () => (postId ? arrangeCommentThread(comments, postId, sort) : { roots: [], repliesByParent: {} }),
-    [comments, postId, sort],
-  );
+  const { roots, repliesByParent } = useMemo(() => {
+    if (!postId) return { roots: [] as PostComment[], repliesByParent: {} as Record<string, PostComment[]> };
+    const arranged = arrangeCommentThread(comments, postId, sort);
+    const outgoingIds = new Set(outgoing.map((item) => item.id));
+    if (!outgoingIds.size) return arranged;
+    const pinnedRoots = [
+      ...arranged.roots.filter((item) => !outgoingIds.has(item.id)),
+      ...arranged.roots.filter((item) => outgoingIds.has(item.id)),
+    ];
+    const pinnedReplies: Record<string, PostComment[]> = {};
+    for (const root of pinnedRoots) {
+      const replies = arranged.repliesByParent[root.id] ?? [];
+      pinnedReplies[root.id] = [
+        ...replies.filter((item) => !outgoingIds.has(item.id)),
+        ...replies.filter((item) => outgoingIds.has(item.id)),
+      ];
+    }
+    return { roots: pinnedRoots, repliesByParent: pinnedReplies };
+  }, [comments, outgoing, postId, sort]);
 
   useEffect(() => {
     if (!active || !postId) {
@@ -236,6 +259,7 @@ function usePostThreadState(
       setExpanded(new Set());
       setPending(null);
       setRemote([]);
+      setOutgoing([]);
       return;
     }
     if (!isLivePostId(postId)) return;
@@ -244,6 +268,14 @@ function usePostThreadState(
       const tree = await fetchReplyTree(postId);
       if (!alive) return;
       const rootIdSet = new Set(tree.rootIds);
+      applyServerReactions(
+        tree.items
+          .filter((post) => post.viewerLiked)
+          .map((post) => ({
+            id: post.id,
+            liked: true,
+          })),
+      );
       const mapped = tree.items.map((post) => {
         const base = commentFromPost(post, postId);
         if (!post.replyToId || post.replyToId === postId) {
@@ -271,7 +303,7 @@ function usePostThreadState(
     return () => {
       alive = false;
     };
-  }, [active, postId, setDraft]);
+  }, [active, applyServerReactions, postId, setDraft]);
 
   useEffect(() => {
     const focusId = focus?.commentId;
@@ -301,6 +333,7 @@ function usePostThreadState(
     const rootId = comment.parentId ?? comment.id;
     setReplyTo({
       rootId,
+      commentId: comment.id,
       name: comment.name,
       handle: comment.handle,
       nested: Boolean(comment.parentId),
@@ -313,7 +346,7 @@ function usePostThreadState(
     if (!draft.trim() && !pending) return;
     const text = draft;
     const attachment = pending ?? undefined;
-    const parentId = replyTo?.rootId;
+    const parentId = replyTo?.commentId;
     const target = replyTo;
     const comment = addComment(postId, text, parentId, attachment);
     setDraft('');
@@ -334,14 +367,30 @@ function usePostThreadState(
     if (optimistic !== comment) {
       replaceComment(comment.id, optimistic);
     }
-    replyMutation.mutate({
-      postId,
-      text,
-      parentId,
-      attachment,
-      comment: optimistic,
-      userId: user?.id,
-    });
+    setOutgoing((current) => [optimistic, ...current.filter((item) => item.id !== optimistic.id)]);
+    replyMutation.mutate(
+      {
+        postId,
+        text,
+        parentId,
+        attachment,
+        comment: optimistic,
+        userId: user?.id,
+      },
+      {
+        onSuccess: (data) => {
+          if (!data.live) return;
+          setOutgoing((current) =>
+            current.map((item) =>
+              item.id === optimistic.id ? { ...item, id: data.live!.id, text: data.live!.body || item.text } : item,
+            ),
+          );
+        },
+        onError: () => {
+          setOutgoing((current) => current.filter((item) => item.id !== optimistic.id));
+        },
+      },
+    );
   }
 
   async function pickLibrary(mediaTypes: ('images' | 'videos')[]) {
@@ -432,8 +481,6 @@ function usePostThreadState(
     repliesByParent,
     expanded,
     setExpanded,
-    isCommentLiked,
-    toggleCommentLike,
     startReply,
     send,
     pickLibrary,
@@ -511,10 +558,8 @@ export function PostThreadList({ facebookStyle = false }: { facebookStyle?: bool
             }}>
             <CommentRow
               comment={comment}
-              liked={thread.isCommentLiked(comment.id)}
               replyCount={replies.length}
               highlighted={thread.highlightId === comment.id}
-              onLike={() => thread.toggleCommentLike(comment.id)}
               onReply={() => thread.startReply(comment)}
               onProfile={() => thread.openCommentProfile(comment)}
               onOpenAttachment={thread.openAttachment}
@@ -532,9 +577,7 @@ export function PostThreadList({ facebookStyle = false }: { facebookStyle?: bool
                       <CommentRow
                         comment={reply}
                         nested
-                        liked={thread.isCommentLiked(reply.id)}
                         highlighted={thread.highlightId === reply.id}
-                        onLike={() => thread.toggleCommentLike(reply.id)}
                         onReply={() => thread.startReply(reply)}
                         onProfile={() => thread.openCommentProfile(reply)}
                         onOpenAttachment={thread.openAttachment}
@@ -659,7 +702,12 @@ export const PostThreadComposer = forwardRef(function PostThreadComposer(
                 <Ionicons name="happy-outline" size={20} color={AuthColors.lightMuted} />
               </Pressable>
               {thread.canSend ? (
-                <Pressable onPress={thread.send} style={styles.fbSend} hitSlop={6}>
+                <Pressable
+                  onPress={thread.send}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send comment"
+                  style={styles.fbSend}
+                  hitSlop={6}>
                   <Ionicons name="send" size={16} color={AuthColors.primary} />
                 </Pressable>
               ) : null}
@@ -785,6 +833,8 @@ export const PostThreadComposer = forwardRef(function PostThreadComposer(
         <Pressable
           onPress={thread.send}
           disabled={!thread.canSend}
+          accessibilityRole="button"
+          accessibilityLabel="Send comment"
           style={[styles.send, !thread.canSend && styles.sendOff]}>
           <Ionicons name="send" size={16} color={AuthColors.white} />
         </Pressable>

@@ -4,6 +4,7 @@ import { HomePostCard } from '@/components/home/home-post-card';
 import { HomeStories } from '@/components/home/home-stories';
 import { FeedSearch } from '@/components/feed/feed-search';
 import { FeedSkeleton } from '@/components/feed/feed-skeleton';
+import { PullToRefreshHost, usePullToRefresh } from '@/components/feed/pull-to-refresh';
 import { AuthColors } from '@/constants/auth';
 import { FEED_LIST, type FeedTab } from '@/constants/feed';
 import {
@@ -26,7 +27,7 @@ import { openAccount } from '@/lib/open-account';
 import { sessionUserId } from '@/lib/session';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { invalidateFeedCaches } from '@/lib/upstash-cache';
-import { FlashList, type ListRenderItem } from '@shopify/flash-list';
+import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ function HomeFeedList() {
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState(getRecentFeedSearches);
   const [refreshing, setRefreshing] = useState(false);
+  const listRef = useRef<FlashListRef<NewsPost>>(null);
 
   const { items, loading, hydrating, loadingMore, hasMore, error, refresh, loadMore } = useHomeFeed(tab);
 
@@ -79,20 +81,28 @@ function HomeFeedList() {
   );
 
   const onRefresh = useCallback(async () => {
+    if (refreshing) return;
     setRefreshing(true);
     try {
       if (isSupabaseConfigured) {
         const viewerId = user?.id || (await sessionUserId());
-        if (viewerId) await invalidateFeedCaches(viewerId);
+        if (viewerId) void invalidateFeedCaches(viewerId);
       }
       await Promise.all([
         refresh({ bypassCache: true }),
         STATUS_FEATURES_ENABLED ? reloadStories() : Promise.resolve(),
       ]);
+      listRef.current?.scrollToTop({ animated: true });
     } finally {
       setRefreshing(false);
     }
-  }, [refresh, reloadStories, user?.id]);
+  }, [refresh, refreshing, reloadStories, user?.id]);
+
+  const pull = usePullToRefresh({
+    refreshing,
+    onRefresh,
+    enabled: !searching,
+  });
 
   const openPost = useCallback((id: string) => {
     router.push({ pathname: '/news/[id]', params: { id } });
@@ -197,32 +207,41 @@ function HomeFeedList() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar style="dark" />
-      <HomeHeader searching={false} onToggleSearch={() => setSearching(true)} />
-      <FlashList
-        data={feed}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        getItemType={feedItemType}
-        ListHeaderComponent={listHeader}
-        ListEmptyComponent={listEmpty}
-        ListFooterComponent={listFooter}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void onRefresh()}
-            tintColor={AuthColors.primary}
-            colors={[AuthColors.primary]}
-            progressBackgroundColor={AuthColors.white}
-          />
-        }
-        onEndReached={onEndReached}
-        onEndReachedThreshold={FEED_LIST.onEndReachedThreshold}
-        drawDistance={FEED_LIST.drawDistance}
-        viewabilityConfig={viewabilityConfig}
-        onViewableItemsChanged={onViewableItemsChanged}
-        contentContainerStyle={feed.length ? undefined : styles.flexGrow}
-        style={styles.list}
-      />
+      <PullToRefreshHost
+        indicator={pull.indicator}
+        touch={pull.touch}
+        header={<HomeHeader searching={false} onToggleSearch={() => setSearching(true)} />}>
+        <FlashList
+          ref={listRef}
+          data={feed}
+          renderItem={renderItem}
+          keyExtractor={keyExtractor}
+          getItemType={feedItemType}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={listEmpty}
+          ListFooterComponent={listFooter}
+          refreshing={refreshing}
+          onRefresh={() => void onRefresh()}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void onRefresh()}
+              tintColor={AuthColors.primary}
+              colors={[AuthColors.primary]}
+              progressBackgroundColor={AuthColors.white}
+            />
+          }
+          onScroll={pull.onScroll}
+          scrollEventThrottle={16}
+          onEndReached={onEndReached}
+          onEndReachedThreshold={FEED_LIST.onEndReachedThreshold}
+          drawDistance={FEED_LIST.drawDistance}
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
+          contentContainerStyle={feed.length ? undefined : styles.flexGrow}
+          style={styles.list}
+        />
+      </PullToRefreshHost>
     </SafeAreaView>
   );
 }

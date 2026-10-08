@@ -73,12 +73,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!alive) return;
-      setSession(data.session);
-      applyUser(data.session?.user ?? null);
-      setReady(true);
-    });
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!alive) return;
+        setSession(data.session);
+        applyUser(data.session?.user ?? null);
+        setReady(true);
+      })
+      .catch(() => {
+        if (alive) setReady(true);
+      });
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       applyUser(next?.user ?? null);

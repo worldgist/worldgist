@@ -8,6 +8,7 @@ export const queryKeys = {
   notificationUnread: (id: string) => ['notifications', id, 'unread'] as const,
   conversations: (id: string) => ['conversations', id] as const,
   social: () => ['social'] as const,
+  commentCounts: () => ['comment-counts'] as const,
   connections: (id?: string, tab?: string) =>
     id && tab ? (['connections', id, tab] as const) : (['connections'] as const),
   trending: (region = 'global') => ['trending', cacheKeys.trending(region)] as const,

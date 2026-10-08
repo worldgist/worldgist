@@ -8,6 +8,7 @@ import {
 import { PROFILE_POSTS } from '@/constants/profile';
 import { REACTION_STORAGE_KEY, type ReactionKind } from '@/constants/reactions';
 import { useProfile } from '@/context/profile-context';
+import { bumpCommentCount } from '@/hooks/use-comment-count';
 import { emptySocial, useBookmarkMutation, useLikeMutation, type SocialState } from '@/hooks/use-social-mutations';
 import { queryKeys } from '@/lib/query-keys';
 import { pinOwnPost, recordLiveShare } from '@/lib/posts-api';
@@ -122,13 +123,15 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
     initialData: emptySocial,
     staleTime: Infinity,
     gcTime: Infinity,
+    refetchOnMount: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
   });
 
   const [loved, setLoved] = useState<Set<string>>(new Set());
   const [reactions, setReactions] = useState<Record<string, ReactionKind>>({});
   const [extraShares, setExtraShares] = useState<Record<string, number>>({});
   const [comments, setComments] = useState<PostComment[]>(SEED_COMMENTS);
-  const [commentLikes, setCommentLikes] = useState<Set<string>>(new Set());
   const [commentsTarget, setCommentsTarget] = useState<CommentsTarget | null>(null);
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const [createdPosts, setCreatedPosts] = useState<NewsPost[]>([]);
@@ -197,8 +200,6 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
   extraSharesRef.current = extraShares;
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
-  const commentLikesRef = useRef(commentLikes);
-  commentLikesRef.current = commentLikes;
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const createdPostsRef = useRef(createdPosts);
@@ -447,14 +448,19 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         attachment,
       };
       setComments((current) => (parentId ? [...current, next] : [next, ...current]));
+      bumpCommentCount(queryClient, postId, 1);
       return next;
     },
-    [profile],
+    [profile, queryClient],
   );
 
   const removeComment = useCallback((id: string) => {
-    setComments((current) => current.filter((item) => item.id !== id));
-  }, []);
+    setComments((current) => {
+      const target = current.find((item) => item.id === id);
+      if (target) bumpCommentCount(queryClient, target.postId, -1);
+      return current.filter((item) => item.id !== id);
+    });
+  }, [queryClient]);
 
   const replaceComment = useCallback((fromId: string, comment: PostComment) => {
     setComments((current) => current.map((item) => (item.id === fromId ? comment : item)));
@@ -469,7 +475,10 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
         base + (lovedRef.current.has(id) || reactionsRef.current[id] === 'love' ? 1 : 0),
       likeCount: (id, base) =>
         base + (socialRef.current.liked[id] || reactionsRef.current[id] ? 1 : 0),
-      commentCount: (id, base) => base + (extraCommentsRef.current[id] ?? 0),
+      commentCount: (id, base) => {
+        const extras = queryClient.getQueryData<Record<string, number>>(queryKeys.commentCounts());
+        return base + (extras?.[id] ?? extraCommentsRef.current[id] ?? 0);
+      },
       shareCount: (id, base) => base + (extraSharesRef.current[id] ?? 0),
       toggleLove,
       toggleLike,
@@ -486,8 +495,8 @@ export function EngagementProvider({ children }: { children: ReactNode }) {
       addComment,
       removeComment,
       replaceComment,
-      toggleCommentLike: (commentId) => setCommentLikes((current) => toggleSet(current, commentId)),
-      isCommentLiked: (commentId) => commentLikesRef.current.has(commentId),
+      toggleCommentLike: (commentId) => toggleLike(commentId),
+      isCommentLiked: (commentId) => Boolean(socialRef.current.liked[commentId] || reactionsRef.current[commentId]),
       commentsTarget,
       openComments: (id, title) => setCommentsTarget({ id, title }),
       closeComments: () => setCommentsTarget(null),

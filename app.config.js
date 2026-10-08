@@ -64,7 +64,14 @@ const expo = {
     lang: 'en',
   },
   plugins: [
-    'expo-router',
+    [
+      'expo-router',
+      {
+        // Expo 57 asyncRequire tries a sync importAll first; missing split IDs
+        // throw "Requiring unknown module" on web and native in development.
+        asyncRoutes: false,
+      },
+    ],
     [
       'expo-location',
       {
@@ -97,6 +104,8 @@ const expo = {
       },
     ],
     'expo-video',
+    'expo-image',
+    'expo-web-browser',
     [
       'expo-splash-screen',
       {
@@ -136,7 +145,9 @@ const expo = {
     eas: {
       projectId: '7667d1ed-b4ee-41bf-a1bf-ee364104d925',
     },
-    router: {},
+    router: {
+      asyncRoutes: false,
+    },
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || '',
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '',
   },

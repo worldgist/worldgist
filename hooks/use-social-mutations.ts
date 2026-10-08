@@ -4,7 +4,6 @@ import type { NewsPost } from '@/constants/news';
 import { toSafeUserMessage } from '@/lib/errors';
 import {
   patchFeedPosts,
-  patchPostCommentCount,
   patchPostShareCount,
   removeFeedPost,
 } from '@/lib/query-cache-patch';
@@ -69,6 +68,7 @@ export function useLikeMutation() {
     },
     onSuccess: (data, postId) => {
       if ('local' in data) return;
+      if (typeof data.liked !== 'boolean') return;
       queryClient.setQueryData<SocialState>(queryKeys.social(), (current) => {
         const social = readSocial(current);
         return { ...social, liked: { ...social.liked, [postId]: data.liked } };
@@ -151,11 +151,9 @@ export function useReplyMutation(options: {
       return { live };
     },
     onMutate: async (input) => {
-      patchPostCommentCount(queryClient, input.postId, 1);
       return { postId: input.postId };
     },
     onError: (error, input) => {
-      patchPostCommentCount(queryClient, input.postId, -1);
       removeComment(input.comment.id);
       Alert.alert('Reply', mutationErrorMessage(error, 'Could not post that reply.'));
     },

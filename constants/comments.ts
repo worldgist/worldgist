@@ -24,6 +24,7 @@ export type PostComment = {
   time: string;
   createdAt?: string;
   likes: number;
+  likedByMe?: boolean;
   avatarUri?: string;
   verified?: boolean;
   mentions?: { id: string; handle: string }[];

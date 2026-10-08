@@ -138,6 +138,8 @@ export function FriendsView() {
   const searchRef = useRef<TextInput>(null);
   const openedRequestsRef = useRef(false);
   const friendInFlight = useRef(new Set<string>());
+  const confirmedRequestIds = useRef(new Set<string>());
+  const loadGen = useRef(0);
 
   const q = query.trim().toLowerCase();
   const { hits: findHits, loading: searchLoading, kind: findKind } = useFindPeople(query, 24);
@@ -157,13 +159,20 @@ export function FriendsView() {
         return;
       }
 
+      const gen = ++loadGen.current;
       const requestsResult = await listFriendRequests('incoming').then(
         (rows) => ({ ok: true as const, rows }),
         (error) => ({ ok: false as const, error }),
       );
+      if (gen !== loadGen.current) return;
       if (requestsResult.ok) {
-        setIncomingRequests(requestsResult.rows);
-        if (requestsResult.rows.length > 0 && !openedRequestsRef.current) {
+        const rows = requestsResult.rows.filter(
+          (row) =>
+            !confirmedRequestIds.current.has(row.requestId) &&
+            !confirmedRequestIds.current.has(row.userId),
+        );
+        setIncomingRequests(rows);
+        if (rows.length > 0 && !openedRequestsRef.current) {
           openedRequestsRef.current = true;
           setTab('requests');
         }
@@ -420,6 +429,8 @@ export function FriendsView() {
     if (!id || friendInFlight.current.has(id)) return;
     const snapshot = incomingRequests;
     const peerId = person.userId;
+    confirmedRequestIds.current.add(id);
+    if (peerId) confirmedRequestIds.current.add(peerId);
     // Optimistic: remove request + hide from suggestions (Facebook-style).
     setIncomingRequests((prev) => prev.filter((row) => row.requestId !== id));
     if (peerId) {
@@ -432,13 +443,18 @@ export function FriendsView() {
     try {
       const result = await confirmFriendRequest(id);
       if (result.status === 'error') {
+        confirmedRequestIds.current.delete(id);
+        if (peerId) confirmedRequestIds.current.delete(peerId);
         setIncomingRequests(snapshot);
         Alert.alert('Friends', result.error?.message || 'Could not confirm that friend request.');
         return;
       }
       reloadContacts();
       reloadChats();
+      void loadSuggestions();
     } catch (error) {
+      confirmedRequestIds.current.delete(id);
+      if (peerId) confirmedRequestIds.current.delete(peerId);
       setIncomingRequests(snapshot);
       Alert.alert('Friends', toSafeUserMessage(error, 'Could not confirm that friend request.'));
     } finally {

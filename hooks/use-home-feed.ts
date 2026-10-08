@@ -165,7 +165,14 @@ export function useHomeFeed(tab: FeedTab = 'for-you') {
     hasMore: Boolean(query.hasNextPage),
     refresh: async (options?: { bypassCache?: boolean }) => {
       if (options?.bypassCache) bypassCacheRef.current = true;
-      await queryClient.resetQueries({ queryKey: key });
+      const current = queryClient.getQueryData<FeedInfinite>(key);
+      if (current?.pages?.length) {
+        queryClient.setQueryData<FeedInfinite>(key, {
+          pages: current.pages.slice(0, 1),
+          pageParams: [null],
+        });
+      }
+      await queryClient.refetchQueries({ queryKey: key, type: 'active' });
     },
     loadMore: async () => {
       if (!query.hasNextPage || query.isFetchingNextPage) return;

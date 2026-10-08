@@ -1,20 +1,14 @@
+import { inject } from '@vercel/analytics';
 import { useEffect } from 'react';
 
 /**
- * Web analytics via the package root `inject()` API.
- * Avoid `@vercel/analytics/react` — Metro + disabled package-exports
- * infinite-loops resolving that subpath.
+ * Static import — a dynamic `import()` hits Expo 57 asyncRequire
+ * ("Requiring unknown module") after Metro splits the analytics chunk.
+ * Avoid `@vercel/analytics/react`; package-exports are disabled.
  */
 export function VercelAnalytics() {
   useEffect(() => {
-    let cancelled = false;
-    void import('@vercel/analytics').then((mod) => {
-      if (cancelled) return;
-      mod.inject({ framework: 'expo' });
-    });
-    return () => {
-      cancelled = true;
-    };
+    inject({ framework: 'expo' });
   }, []);
   return null;
 }

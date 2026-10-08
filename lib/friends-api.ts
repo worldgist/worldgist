@@ -187,22 +187,24 @@ export async function acceptFriendRequest(requestId: string): Promise<Friendship
     throw error;
   }
   const state = asStatus(data);
-  const viewerId = await sessionUserId();
-  if (viewerId) {
-    void invalidateProfileCache(viewerId);
+  if (state.status !== 'friends') {
+    throw new Error('Could not confirm that friend request.');
   }
 
-  // Resolve peer from the request row so we can open the DM immediately.
-  const { data: req } = await supabase
-    .from('friend_requests')
-    .select('from_user_id, to_user_id')
-    .eq('id', requestId)
-    .maybeSingle();
-  const peerId =
-    asId((req as { from_user_id?: unknown; to_user_id?: unknown } | null)?.from_user_id) === viewerId
-      ? asId((req as { to_user_id?: unknown } | null)?.to_user_id)
-      : asId((req as { from_user_id?: unknown } | null)?.from_user_id);
-  if (peerId) await bootstrapFriendChat(peerId);
+  void (async () => {
+    const viewerId = await sessionUserId();
+    if (viewerId) void invalidateProfileCache(viewerId);
+    const { data: req } = await supabase
+      .from('friend_requests')
+      .select('from_user_id, to_user_id')
+      .eq('id', requestId)
+      .maybeSingle();
+    const peerId =
+      asId((req as { from_user_id?: unknown; to_user_id?: unknown } | null)?.from_user_id) === viewerId
+        ? asId((req as { to_user_id?: unknown } | null)?.to_user_id)
+        : asId((req as { from_user_id?: unknown } | null)?.from_user_id);
+    if (peerId) await bootstrapFriendChat(peerId);
+  })();
 
   return state;
 }

@@ -56,6 +56,8 @@ export type NewsPost = {
   trending?: boolean;
   featured?: boolean;
   likes: number;
+  /** True when the signed-in viewer already liked this post or comment. */
+  viewerLiked?: boolean;
   comments: number;
   shares: number;
   pinned?: boolean;

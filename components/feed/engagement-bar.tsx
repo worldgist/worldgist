@@ -3,6 +3,7 @@ import { AuthColors } from '@/constants/auth';
 import { XColors } from '@/constants/x-ui';
 import { useEngagement } from '@/context/engagement-context';
 import { ReactionButton } from '@/components/feed/reaction-button';
+import { useCommentCount } from '@/hooks/use-comment-count';
 import { usePostSocial } from '@/hooks/use-post-social';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -68,8 +69,9 @@ export function EngagementBar({
   onReply,
   onRepost,
 }: EngagementBarProps) {
-  const { commentCount, shareCount, toggleLike, toggleSave, openShare, openComments } = useEngagement();
+  const { shareCount, toggleLike, toggleSave, openShare, openComments } = useEngagement();
   const social = usePostSocial(id);
+  const commentTotal = useCommentCount(id, comments);
 
   const liked = social.liked;
   const saved = social.saved;
@@ -77,7 +79,7 @@ export function EngagementBar({
 
   if (variant === 'x') {
     const views = Math.max(likes + comments + shares, shares);
-    const replies = commentCount(id, comments);
+    const replies = commentTotal;
     const reposts = shareCount(id, shares);
     const hearts = likes + (liked ? 1 : 0);
 
@@ -119,7 +121,7 @@ export function EngagementBar({
       <ReactionButton postId={id} compact fill={false} />
       <Pressable onPress={() => openComments(id, title)} hitSlop={8} style={styles.action}>
         <Ionicons name="chatbubble-outline" size={icon - 1} color={AuthColors.lightMuted} />
-        <Text style={styles.count}>{formatCount(commentCount(id, comments))}</Text>
+        <Text style={styles.count}>{formatCount(commentTotal)}</Text>
       </Pressable>
       <Pressable
         onPress={() => openShare({ id, title, message })}

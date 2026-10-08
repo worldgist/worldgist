@@ -1,6 +1,6 @@
 import type { FeedTab } from '@/constants/feed';
 import { LIVE_FEED_PAGE_SIZE } from '@/constants/feed';
-import type { PostAudience } from '@/constants/news';
+import type { NewsPost, PostAudience } from '@/constants/news';
 import type { FeedCursor } from '@/lib/feed-cache';
 import { withRetry } from '@/lib/api-result';
 import { logError } from '@/lib/log';
@@ -249,6 +249,37 @@ export async function createLivePost(input: CreateLivePostInput) {
   for (let index = 0; index < input.media.length; index += 1) {
     uploaded.push(await preparePostMedia(userId, id, input.media[index], index));
   }
+  const authorId = await sessionUserId();
+  // Text-only comments: return immediately so the thread can swap the optimistic
+  // row. The card is warmed in the background.
+  if (replyToId && uploaded.length === 0) {
+    if (authorId) {
+      void invalidateFeedCaches(authorId);
+      void invalidateTrendingCaches();
+    }
+    void invalidatePostCaches(replyToId);
+    void fetchPostCard(id);
+    return {
+      id,
+      source: 'You',
+      handle: '',
+      authorId: 'me',
+      initials: '',
+      color: '#7B4DFF',
+      time: 'Just now',
+      headline: body,
+      summary: '',
+      body,
+      category: 'nigeria',
+      likes: 0,
+      comments: 0,
+      shares: 0,
+      kind: 'reply',
+      replyToId,
+      createdAt: new Date().toISOString(),
+    } satisfies NewsPost;
+  }
+
   if (uploaded.length) {
     const { error: mediaError } = await supabase.from('post_media').insert(
       uploaded.map((item) => mediaInsertRow(id, item)),
@@ -279,7 +310,6 @@ export async function createLivePost(input: CreateLivePostInput) {
       ? mapPostCard(cardData as PostCardJson, viewerId)
       : await fetchPostCard(id);
   if (!post) throw new Error('Post created but could not be loaded.');
-  const authorId = await sessionUserId();
   if (authorId) {
     void invalidateFeedCaches(authorId);
     void invalidateTrendingCaches();
@@ -289,9 +319,14 @@ export async function createLivePost(input: CreateLivePostInput) {
 }
 
 export async function toggleLiveLike(postId: string) {
+  const commentLike = await supabase.rpc('toggle_comment_like', { p_comment_id: postId });
+  if (!commentLike.error && commentLike.data && typeof commentLike.data === 'object') {
+    void invalidatePostCaches(postId);
+    return commentLike.data as { liked: boolean; like_count: number };
+  }
   const { data, error } = await supabase.rpc('toggle_post_like', { p_post_id: postId });
   if (error) {
-    logError('api', error, { action: 'like' });
+    logError('api', error, { action: 'like', commentError: commentLike.error?.message });
     throw error;
   }
   void invalidatePostCaches(postId);
